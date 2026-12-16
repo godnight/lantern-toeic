@@ -60,6 +60,16 @@ def file_info(path):
     return {'name': path.name, 'bytes': path.stat().st_size, 'sha256': sha256(path)}
 
 
+def require_hosted_public_release(root, version_code):
+    """Public attachment creation must not package an unverified Hosted build."""
+    result = subprocess.run(
+        ['node', '--import', './tests/helpers/public-materials-readonly-guard.mjs',
+         'scripts/assert-hosted-public-release.mjs', '--expected-version-code', str(version_code)],
+        cwd=root, capture_output=True, text=True, check=False, timeout=120)
+    if result.returncode != 0 or result.stdout.strip() != 'PUBLIC_PROJECTION_VERIFIED':
+        raise ValueError('Hosted public projection is blocked or not independently verified')
+
+
 def toolchain_info(clt, report):
     """Describe tools actually used; archive provenance exists only after verified extraction."""
     if not clt:
@@ -148,6 +158,7 @@ def prepare(root, hap, verification, output, previous=None, previous_sha256=None
     dist = root / 'dist'
     if not (dist / 'server/index.js').is_file() or not (dist / 'client').is_dir():
         raise ValueError('Web production build is missing')
+    require_hosted_public_release(root, configured['versionCode'])
     output.mkdir(parents=True, exist_ok=True)
     prefix = 'lantern-v' + version
     web_zip = output / (prefix + '-web-build.zip')

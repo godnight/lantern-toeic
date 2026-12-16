@@ -7,6 +7,7 @@ import {vocabularyId, vocabularyState, validVocabularyEvent,vocabularyReviewHash
 import {getWorkflowCatalog, WORKFLOW_WORDS, isWorkflowBookId, getCandidateLearningWord, CANDIDATE_CONTENT_PENDING, type WorkflowBookId} from './workflow-catalog';
 import {stableNewVocabularyOrder} from './vocabulary-new-order';
 import {FULL4109_CURRENT_MODE} from './vocabulary-content-catalog';
+import type {WordRatingFact} from './vocabulary-model';
 
 export type VocabularyWorkflowScope = {kind:'web-owner'|'harmony-owner'; ownerId:string} | {kind:'web-local'|'harmony-device'; partition:'existing-device'};
 export type RawVocabularyRating = 'known'|'fuzzy'|'forgotten';
@@ -30,7 +31,7 @@ export type VocabularyCommand = {schemaVersion:1; id:string; sessionId:string; s
 export type VocabularyProjection = {plan:VocabularyPlan|null; counts:{capacity:number; learned:number; remaining:number; reviewDue:number}; daily:{window:VocabularyDayWindow; newDone:number; reviewDone:number; newRemaining:number; reviewRemaining:number; newWordIds:string[]; reviewWordIds:string[]; goalCompleted:boolean; isLearningDay:boolean}; activeSession:VocabularySession|null; candidates:VocabularyCandidate[]; learnedWordIds:string[]; unresolvedReviewWordIds:string[]};
 export type VocabularyWorkflowResult = {status:'applied'|'replayed'|'already-present'|'already-review'|'today-reviewed'|'stage-changed'|'empty'|'pending'|'unknown'|'conflict'|'blocked'; reason?:string; id?:string; receipt?:VocabularyReceipt; session?:VocabularySession; added?:number};
 export type VocabularyLegacyAdapter = {readEvents:()=>VocabularyEvent[]|Promise<VocabularyEvent[]>; readEvent:(id:string)=>VocabularyEvent|undefined|Promise<VocabularyEvent|undefined>; writeReview:(event:VocabularyReviewEvent)=>unknown|Promise<unknown>;writeCorrection?:(event:VocabularyCorrectionEvent)=>unknown|Promise<unknown>};
-export type VocabularyWorkflowOptions = {scope:VocabularyWorkflowScope; legacy:VocabularyLegacyAdapter; words?:Word[]; practiceQuestionCatalogs?:readonly (readonly Question[])[]; now?:()=>Date; repository?:Awaited<ReturnType<typeof openLearningDomainRepository>>; databaseName?:string; factory?:IDBFactory; isCurrent?:()=>boolean};
+export type VocabularyWorkflowOptions = {scope:VocabularyWorkflowScope; legacy:VocabularyLegacyAdapter; words?:Word[]; practiceQuestionCatalogs?:readonly (readonly Question[])[]; now?:()=>Date; repository?:Awaited<ReturnType<typeof openLearningDomainRepository>>; databaseName?:string; factory?:IDBFactory; isCurrent?:()=>boolean; observeRead?:(stage:import('./learning-domain-repository').DomainReadStage)=>void};
 
 const PLAN_ID='vocab:plan', ACTIVE_ID='vocab:active', POLICY='three-label-conservative-v1' as const;
 const unique=(items:string[])=>[...new Set(items)];
@@ -51,9 +52,13 @@ export function vocabularyPlanMembers(bookId:WorkflowBookId,candidates:readonly 
 }
 function wordSnapshot(input:Word):Word {
   if(!input||!/^[a-zA-Z0-9-]{1,100}$/.test(input.id)||typeof input.word!=='string'||!input.word.trim()||input.word.length>200)throw Error('词条标识或内容无效，请选择明确词条。');
-  const result:Word={id:input.id,word:input.word,pos:input.pos,meaning:input.meaning,category:input.category,example:input.example,translation:input.translation,collocation:input.collocation};
+  // Keep the same lexical key order as canonicalValue. The ordinary flat
+  // dictionary row is already a detached set of eight bounded strings.
+  const result:Word={category:input.category,collocation:input.collocation,example:input.example,id:input.id,meaning:input.meaning,pos:input.pos,translation:input.translation,word:input.word};
   for(const key of ['pos','meaning','category','example','translation','collocation'] as const)if(typeof result[key]!=='string'||result[key].length>20000)throw Error('词条内容无效。');
-  for(const key of ['phonetics','senses','etymology','forms','source'] as const)if(input[key]!==undefined)Object.assign(result,{[key]:input[key]});
+  let extended=false;
+  for(const key of ['phonetics','senses','etymology','forms','source'] as const)if(input[key]!==undefined){extended=true;Object.assign(result,{[key]:input[key]});}
+  if(!extended&&typeof result.id==='string'&&result.id.length<=100&&typeof result.word==='string'&&result.word.length<=200)return result;
   return json(result) as unknown as Word;
 }
 function legacyReview(value:VocabularyEvent|undefined):VocabularyReviewEvent|undefined {
@@ -157,7 +162,7 @@ export function validateVocabularyWorkflowBackup(input:unknown,expectedScopeKey?
 /** Plans and workflow metadata live in IDB. Legacy vocabulary events remain the
  * only learning/scheduling facts; an IDB receipt never replaces their readback. */
 export async function createVocabularyWorkflow(options:VocabularyWorkflowOptions) {
-  const repo=options.repository??await openLearningDomainRepository(options.scope,{factory:options.factory,name:options.databaseName});
+  const repo=options.repository??await openLearningDomainRepository(options.scope,{factory:options.factory,name:options.databaseName,observeRead:options.observeRead});
   if(repo.scopeKey!==workflowScopeKey(options.scope))throw Error('工作流仓储分区与当前入口不匹配。');
   const now=options.now??(()=>new Date()),current=()=>options.isCurrent?.()!==false;
   const knownWords=new Map((options.words??WORKFLOW_WORDS).map(word=>[word.id,wordSnapshot(word)]));
@@ -167,7 +172,7 @@ export async function createVocabularyWorkflow(options:VocabularyWorkflowOptions
   async function read<T>(collection:DomainCollection,id:string){const row=await repo.read<T>(collection,id);if(row)validateValue(collection,id,row.value);return row;}
   const write=(collection:DomainCollection,id:string,value:unknown,row?:DomainRecord<unknown>):DomainWrite=>({collection,id,revision:(row?.revision??0)+1,value:json(value)});
   const expected=(collection:DomainCollection,id:string,row?:DomainRecord<unknown>):DomainExpectation=>({collection,id,revision:row?.revision??null});
-  async function commit(id:string,payload:unknown,writes:DomainWrite[],guards:DomainExpectation[],occurredAt=now().toISOString()){assertCurrent();return resultOf(await repo.commit({commandId:id,occurredAt,payload:json(payload),writes,expected:guards},assertCurrent));}
+  async function commit(id:string,payload:unknown,writes:DomainWrite[],guards:DomainExpectation[],occurredAt=now().toISOString(),permit?:()=>void){const guard=()=>{assertCurrent();permit?.();};guard();return resultOf(await repo.commit({commandId:id,occurredAt,payload:json(payload),writes,expected:guards},guard));}
   async function dayFor(timezone:string,dayRows:DomainRecord<VocabularyDay>[]) {
     const time=now().getTime(),open=dayRows.filter(row=>Date.parse(row.value.window.startAt)<=time&&time<Date.parse(row.value.window.endAt)).sort((a,b)=>Date.parse(b.value.window.startAt)-Date.parse(a.value.window.startAt))[0];
     if(open)return {row:open,value:open.value};
@@ -190,7 +195,7 @@ export async function createVocabularyWorkflow(options:VocabularyWorkflowOptions
     return {goal:plan.goal,coverage:[...covered.values()].slice(0,plan.goal).map(event=>({wordId:event.wordId,eventId:event.id,eventHash:canonicalHash(canonicalJson(event))}))};
   }
   async function load(timezone:string) {
-    assertCurrent();const [snapshot,events]=await Promise.all([repo.exportBackup(),facts()]);
+    assertCurrent();const [snapshot,events]=await Promise.all([repo.readSnapshot(),facts()]);
     const fromSnapshot=<T>(collection:DomainCollection)=>snapshot.records[collection].filter(row=>row.id.startsWith('vocab:')).map(row=>{validateValue(collection,row.id,row.value);return row as unknown as DomainRecord<T>;});
     const plan=fromSnapshot<VocabularyPlan>('plans').find(row=>row.id===PLAN_ID),days=fromSnapshot<VocabularyDay>('days'),candidateRows=fromSnapshot<VocabularyCandidate>('candidates'),sessions=fromSnapshot<VocabularySession>('sessions'),commands=fromSnapshot<VocabularyCommand>('commands');
     const day=await dayFor(timezone,days),candidates=candidateRows.map(row=>row.value),memberWords=members(plan?.value??null,candidates);
@@ -224,7 +229,9 @@ export async function createVocabularyWorkflow(options:VocabularyWorkflowOptions
     const learnedCount=memberWords.filter(word=>learned.has(word.id)).length;
     // A book change cannot hide an existing due review. Unknown old IDs remain
     // visible as unresolved work; a guessed word is never substituted for them.
-    const dueIds=[...learned].filter(id=>{const state=vocabularyState(events,id);return state.due>0&&state.due<=now().getTime()&&!reviewDone.includes(id);});
+    const eventsByWord=new Map<string,VocabularyEvent[]>();
+    for(const event of events){const rows=eventsByWord.get(event.wordId);if(rows)rows.push(event);else eventsByWord.set(event.wordId,[event]);}
+    const dueIds=[...learned].filter(id=>{const state=vocabularyState(eventsByWord.get(id)??[],id);return state.due>0&&state.due<=now().getTime()&&!reviewDone.includes(id);});
     const manual=candidates.filter(row=>row.kind==='manual-review'&&row.dayId===day.value.window.id&&!reviewDone.includes(row.word.id));
     const reviewIds=unique([...dueIds,...manual.map(row=>row.word.id)]);
     const weekday=((new Date(day.value.window.localDate+'T12:00:00.000Z').getUTCDay()+6)%7)+1,isLearningDay=!!plan?.value.weekdays.includes(weekday);
@@ -233,17 +240,20 @@ export async function createVocabularyWorkflow(options:VocabularyWorkflowOptions
     const newIds=unique([...requestedNew,...stableNewVocabularyOrder(memberWords,plan?.value.bookId??'scene').filter(word=>!learned.has(word.id)).map(word=>word.id)]).slice(0,newRemaining);
     const coverage=day.value.goalCoverage,coveredFact=day.value.goalCompleted&&!!coverage&&coverage.coverage.every(ref=>{const event=legacyReview(eventMap.get(ref.eventId));return event?.wordId===ref.wordId&&canonicalHash(canonicalJson(event))===ref.eventHash;});
     const projection:VocabularyProjection={plan:plan?.value??null,counts:{capacity:memberWords.length,learned:learnedCount,remaining:Math.max(0,(plan?.value.goal??memberWords.length)-learnedCount),reviewDue:dueIds.length},daily:{window:day.value.window,newDone:newDone.length,reviewDone:reviewDone.length,newRemaining,reviewRemaining:reviewIds.length,newWordIds:newIds,reviewWordIds:reviewIds,goalCompleted:coveredFact||(!!plan&&learnedCount>=plan.value.goal),isLearningDay},activeSession:activeValue,candidates,learnedWordIds:[...learned],unresolvedReviewWordIds:reviewIds.filter(id=>!byId.has(id))};
-    cached=projection;cachedReviewDone=new Set(reviewDone);return {projection,plan,day,candidateRows,sessions,commands,events,learned,verified,byId,pointer,active,verifiedCorrections};
+    return {projection,snapshot,plan,day,candidateRows,sessions,commands,events,learned,verified,byId,pointer,active,verifiedCorrections,reviewDone};
   }
+  function publishProjection(state:Awaited<ReturnType<typeof load>>){assertCurrent();cached=state.projection;cachedReviewDone=new Set(state.reviewDone);return state.projection;}
   async function readProjection(timezone='UTC'):Promise<VocabularyProjection> {
-    await confirmVocabularyRows();
-    const state=await load(timezone);
+    let state=await load(timezone);
+    // Reuse this exact, fully verified snapshot. Only a restore confirmation
+    // writes during this read, in which case its current result is read again.
+    if(await confirmVocabularyRows(state.snapshot,state.events))state=await load(timezone);
     // Recover a write-before-crash without resubmitting an absent old event.
     const command=state.commands.find(row=>row.value.status==='prepared'&&state.verified.has(row.id));
-    if(command){const recovered=await apply(command.value);if(good(recovered))return (await load(timezone)).projection;}
+    if(command){const recovered=await apply(command.value);if(good(recovered))return publishProjection(await load(timezone));}
     const correction=state.commands.find(row=>row.value.correction?.status==='prepared'&&state.verifiedCorrections.has(row.id));
-    if(correction){const recovered=await applyCorrection(correction.value);if(good(recovered))return (await load(timezone)).projection;}
-    return state.projection;
+    if(correction){const recovered=await applyCorrection(correction.value);if(good(recovered))return publishProjection(await load(timezone));}
+    return publishProjection(state);
   }
   async function savePlan(draft:VocabularyPlanDraft,expectedRevision:number|null,timezone='UTC'):Promise<VocabularyWorkflowResult> {
     try{
@@ -288,13 +298,14 @@ export async function createVocabularyWorkflow(options:VocabularyWorkflowOptions
       const writes=[write('candidates',id,value)];if(!state.day.row){writes.push(write('days',state.day.value.window.id,state.day.value));guards.push(expected('days',state.day.value.window.id));}
       const response=await commit('vocab:candidate-add:'+commandId,{id,kind,word:snapshot},writes,guards);
       if(response.status==='conflict'&&(await repo.read('candidates',id)))return {status:kind==='new'?'already-present':'already-review'};
-      if(good(response)){const refreshed=await load(timezone);if((refreshed.learned.has(word.id)?'manual-review':'new')!==kind)return {status:'stage-changed',reason:'该词的学习阶段已变化，候选已保留，请重新查看。'};if(kind==='manual-review'&&cachedReviewDone.has(word.id))return {status:'today-reviewed'};}
+      if(good(response)){const refreshed=await load(timezone);if((refreshed.learned.has(word.id)?'manual-review':'new')!==kind)return {status:'stage-changed',reason:'该词的学习阶段已变化，候选已保留，请重新查看。'};if(kind==='manual-review'&&refreshed.reviewDone.includes(word.id))return {status:'today-reviewed'};}
       return response;
     }catch(error){return {status:'blocked',reason:error instanceof Error?error.message:'加入候选失败。'};}
   }
-  async function startGroup(intent:'daily'|'new'|'review'|'extra'='daily',timezone='UTC'):Promise<VocabularyWorkflowResult> {
+  async function startGroup(intent:'daily'|'new'|'review'|'extra'='daily',timezone='UTC',permit?:()=>boolean):Promise<VocabularyWorkflowResult> {
     try{
-      const state=await load(timezone);if(!state.plan)return {status:'blocked',reason:'请先保存单词计划。'};
+      const checkPermit=()=>{if(permit&&!permit())throw new Error('复习入口已离开，未创建新词组。');};
+      const state=await load(timezone);checkPermit();if(!state.plan)return {status:'blocked',reason:'请先保存单词计划。'};
       if(state.active?.value.status==='active')return {status:'replayed',id:state.active.id,session:withCurrent(state.active.value)};
       const reviewIds=intent==='new'?[]:state.projection.daily.reviewWordIds;
       let newIds=intent==='review'?[]:state.projection.daily.newWordIds;
@@ -304,13 +315,13 @@ export async function createVocabularyWorkflow(options:VocabularyWorkflowOptions
       const selected=available.filter(id=>state.byId.has(id)).slice(0,20);if(!selected.length)return available.length?{status:'blocked',reason:`还有 ${available.length} 个旧词条待定位；请通过查词选择其明确词条后再复习，旧记录已保留。`}:{status:'empty',reason:'当前没有待开始的词卡；可调整计划或明确加入主动复练。'};
       const id='vocab:session:'+vocabularyId(),queue:VocabularyStep[]=selected.map(wordId=>{
         const manual=state.projection.candidates.some(row=>row.kind==='manual-review'&&row.dayId===state.day.value.window.id&&row.word.id===wordId),due=vocabularyState(state.events,wordId).due<=now().getTime();
-        const type:VocabularyIntent=!state.learned.has(wordId)?'new':intent==='extra'&&cachedReviewDone.has(wordId)?'reinforcement':due?'due-review':'manual-review';
+        const type:VocabularyIntent=!state.learned.has(wordId)?'new':intent==='extra'&&state.reviewDone.includes(wordId)?'reinforcement':due?'due-review':'manual-review';
         return {id:vocabularyId(),wordId,word:wordSnapshot(state.byId.get(wordId)!),intent:type,reasons:type==='new'?['plan-new']:[...(due?['due']:[]),...(manual?['manual']:[]),...(!due&&!manual?['explicit-extra']:[])]};
       });
       const value:VocabularySession={id,schemaVersion:1,planRevision:state.plan.revision,dayWindow:state.day.value.window,createdAt:now().toISOString(),queue,cursor:0,status:'active'};
       const writes=[write('sessions',id,value),write('sessions',ACTIVE_ID,{schemaVersion:1,sessionId:id},state.pointer)],guards=[expected('sessions',id),expected('sessions',ACTIVE_ID,state.pointer),expected('plans',PLAN_ID,state.plan)];
       if(!state.day.row){writes.push(write('days',state.day.value.window.id,state.day.value));guards.push(expected('days',state.day.value.window.id));}
-      const response=await commit('vocab:start:'+id,{intent,session:value},writes,guards);
+      const response=await commit('vocab:start:'+id,{intent,session:value},writes,guards,undefined,checkPermit);
       return good(response)?{...response,id,session:withCurrent(value)}:response;
     }catch(error){return {status:'blocked',reason:error instanceof Error?error.message:'活动组创建失败。'};}
   }
@@ -419,12 +430,12 @@ export async function createVocabularyWorkflow(options:VocabularyWorkflowOptions
     }catch(error){return {status:'blocked',reason:error instanceof Error?error.message:'下一词尚未保存。'};}
   }
   async function exportWorkflow(){assertCurrent();const backup=await repo.exportBackup();validateBackup(backup);return backup;}
-  async function confirmVocabularyRows(){
+  async function confirmVocabularyRows(snapshot:WorkflowBackup,events:VocabularyEvent[]):Promise<boolean>{
     const collections=['plans','days','candidates','sessions','commands'] as DomainCollection[];
-    const loaded=await Promise.all(collections.map(async collection=>({collection,records:await rows<unknown>(collection)})));
-    if(!loaded.some(group=>group.records.some(row=>row.provenance==='restored-unverified')))return;
+    const loaded=collections.map(collection=>({collection,records:snapshot.records[collection].filter(row=>row.id.startsWith('vocab:'))}));
+    if(!loaded.some(group=>group.records.some(row=>row.provenance==='restored-unverified')))return false;
     const commandRows=loaded.find(group=>group.collection==='commands')!.records as DomainRecord<VocabularyCommand>[],sessionRows=loaded.find(group=>group.collection==='sessions')!.records as DomainRecord<VocabularySession>[];
-    const actual=new Map((await facts()).map(event=>[event.id,event]));
+    const actual=new Map(events.map(event=>[event.id,event]));
     const safeCommand=(command:VocabularyCommand)=>command.status==='prepared'||(command.status==='applied'&&!!legacyReview(actual.get(command.legacyPayload.id))&&same(legacyReview(actual.get(command.legacyPayload.id)),command.legacyPayload)&&(!command.correction||command.correction.status==='prepared'||same(actual.get(command.correction.event.id)??null,command.correction.event)));
     const safeSession=(session:VocabularySession)=>session.queue.every((step,index)=>{
       if(!step.activeCommandId)return !step.receipt&&index>=session.cursor;
@@ -442,15 +453,46 @@ export async function createVocabularyWorkflow(options:VocabularyWorkflowOptions
       confirmations.push({collection,id:row.id,revision:row.revision,value:json(row.value)});
     }
     for(let offset=0;offset<confirmations.length;offset+=900){assertCurrent();const result=await repo.confirmRestored({records:confirmations.slice(offset,offset+900),commands:[]});if(result.status==='blocked'||result.status==='conflict')throw Error('恢复记录仍待核对：'+result.reason);}
+    return confirmations.length>0;
   }
   function validateBackup(input:unknown):asserts input is WorkflowBackup {
     validateVocabularyWorkflowBackup(input,repo.scopeKey);
     validatePracticeWorkflowBackup(input,questions as Question[],repo.scopeKey,options.practiceQuestionCatalogs);
   }
   async function restoreWorkflow(input:unknown,timezone='UTC'):Promise<VocabularyWorkflowResult> {
-    try{assertCurrent();validateBackup(input);const result=await repo.restoreBackup(input);if('reason'in result)return {status:result.status,reason:result.reason};await readProjection(timezone);return {status:result.status==='committed'?'applied':'replayed',added:result.addedRecords,reason:'工作流已合并；旧词卡备份另行恢复，缺失引用不计完成。'};}catch(error){return {status:'blocked',reason:error instanceof Error?error.message:'工作流恢复失败，原数据保留。'};}
+    try{
+      assertCurrent();
+      const result=await repo.restoreBackup(input,{validateWorkflow:validateBackup,isCurrent:current});
+      if(result.status==='conflict')return {status:'conflict',reason:'备份与本机的一条学习进度标识相同，内容或版本不同。本次未导入，请保留两份记录。'};
+      if(result.status==='blocked'){
+        const reason=result.reason==='scope'?'账号或入口不一致，请在原账号恢复。':
+          result.reason==='corrupt'||result.reason==='schema'?'无法核对学习进度的格式或记录关联，本次未导入。':
+          result.reason==='quota'?'本机存储空间不足，请保留备份后重试。':'学习进度恢复未完成，请保留备份后重试。';
+        return {status:'blocked',reason};
+      }
+      assertCurrent();await readProjection(timezone);
+      return {status:result.status==='committed'?'applied':'replayed',added:result.addedRecords,reason:'工作流已合并；旧词卡备份另行恢复，缺失引用不计完成。'};
+    }catch(error){return {status:'blocked',reason:error instanceof Error?error.message:'工作流恢复失败，原数据保留。'};}
   }
-  return {repository:repo,readProjection,savePlan,candidateStatus,addCandidate,startGroup,submitRating,correctRating,nextStep,readCommand:(id:string)=>read<VocabularyCommand>('commands',id),exportWorkflow,restoreWorkflow,close:()=>repo.close()};
+  async function readLocalWordRatings():Promise<WordRatingFact[]> {
+    assertCurrent();
+    const [commands,sessions,events]=await Promise.all([rows<VocabularyCommand>('commands'),rows<VocabularySession>('sessions'),facts()]);
+    assertCurrent();
+    const byId=new Map(events.map(event=>[event.id,event])),bySession=new Map(sessions.map(row=>[row.id,row]));
+    const result:WordRatingFact[]=[];
+    for(const row of commands){
+      const c=row.value,session=bySession.get(c.sessionId);
+      if(row.provenance!=='local'||session?.provenance!=='local'||c.status!=='applied')continue;
+      const step=session.value.queue.find(item=>item.id===c.stepId);
+      if(!step||step.activeCommandId!==c.id||step.intent!==c.intent||step.wordId!==c.legacyPayload.wordId||
+         !same(c.receipt??null,receiptFor(c))||!same(step.receipt??null,c.receipt)||!same(byId.get(c.legacyPayload.id)??null,c.legacyPayload))continue;
+      const rating={commandId:c.id,rawRating:c.rawRating,intent:c.intent};
+      result.push({...rating,event:c.legacyPayload});
+      if(c.correction?.status==='applied'&&same(byId.get(c.correction.event.id)??null,c.correction.event))result.push({...rating,event:c.correction.event});
+    }
+    return result;
+  }
+  return {repository:repo,readProjection,readLocalWordRatings,savePlan,candidateStatus,addCandidate,startGroup,submitRating,correctRating,nextStep,readCommand:(id:string)=>read<VocabularyCommand>('commands',id),exportWorkflow,restoreWorkflow,close:()=>repo.close()};
 }
 
 function receiptFor(command:VocabularyCommand):VocabularyReceipt {

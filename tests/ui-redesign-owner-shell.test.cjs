@@ -56,8 +56,11 @@ const model=load('lib/study-model.ts'),data=structuredClone(model.EMPTY_DATA);
 const jsx=(type,props)=>({type,props}),proxy=new Proxy({},{get:(_,key)=>String(key)});
 let slots=[],cursor=0,effects=[],frame=[],navigation=[],tree,nativeBack;
 const same=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
-const hooks={useState(value){const i=cursor++;if(!(i in slots))slots[i]=typeof value==='function'?value():value;return[slots[i],next=>{slots[i]=typeof next==='function'?next(slots[i]):next;}];},useRef(value){const i=cursor++;if(!(i in slots))slots[i]={current:value};return slots[i];},useEffect(fn,deps){const i=cursor++,old=slots[i];if(!old||!same(old.deps,deps))effects.push(()=>{old?.cleanup?.();slots[i]={deps,cleanup:fn()};});}};
+const hooks={
+    useContext: () => null, useMemo: create => create(),
+useState(value){const i=cursor++;if(!(i in slots))slots[i]=typeof value==='function'?value():value;return[slots[i],next=>{slots[i]=typeof next==='function'?next(slots[i]):next;}];},useRef(value){const i=cursor++;if(!(i in slots))slots[i]={current:value};return slots[i];},useEffect(fn,deps){const i=cursor++,old=slots[i];if(!old||!same(old.deps,deps))effects.push(()=>{old?.cleanup?.();slots[i]={deps,cleanup:fn()};});}};
 hooks.useLayoutEffect=hooks.useEffect;
+Object.assign(hooks,require('./helpers/default-context-hooks.cjs').defaultContextHooks(root));
 hooks.useCallback=(fn,deps)=>{const i=cursor++;if(!slots[i]||!same(slots[i].deps,deps))slots[i]={value:fn,deps};return slots[i].value;};
  const listeners=new Map(),scrolls=[];let focused=null,controls=[];
 class Element {
@@ -66,7 +69,8 @@ class Element {
  focus(){this.focusCount++;focused=this;document.activeElement=this;}
 }
 const focus=new Element(),lookup=new Element({tag:'INPUT',label:'搜索单词或中文释义',text:'',identity:'lookup'});controls=[focus];
-const document={activeElement:focus,querySelectorAll:()=>controls,querySelector:()=>shell()?.props.nav==='search'?lookup:null};
+const documentListeners=new Map();
+const document={activeElement:focus,querySelectorAll:()=>controls,querySelector:()=>shell()?.props.nav==='search'?lookup:null,addEventListener(name,fn){if(!documentListeners.has(name))documentListeners.set(name,new Set());documentListeners.get(name).add(fn);},removeEventListener(name,fn){documentListeners.get(name)?.delete(fn);}};
 const window={location:{search:''},scrollY:0,scrollTo(x,y){this.scrollY=typeof x==='object'?x.top:y;scrolls.push(this.scrollY);},
  addEventListener(name,fn){if(!listeners.has(name))listeners.set(name,new Set());listeners.get(name).add(fn);},removeEventListener(name,fn){listeners.get(name)?.delete(fn);},
  history:{entries:[{}],index:0,scrollRestoration:'auto',get state(){return this.entries[this.index];},
@@ -103,12 +107,14 @@ const props=shell().props,output=actualShell(props);
 const identityText=nodes(output).flatMap(n=>Array.isArray(n.props?.children)?n.props.children:[n.props?.children]).filter(x=>typeof x==='string').join(' ');
 const reviewBadge=nodes(output).some(n=>n.type==='small'&&n.props?.children===1);
 slots.forEach(slot=>slot?.cleanup?.());
+assert.ok([...documentListeners.values()].every(handlers=>handlers.size===0),'Document listeners are removed when the shell unmounts');
 return {props,identityText,reviewBadge,appliedTheme:appliedThemes.at(-1)};
 }
 
 test('C09: real owner-switch pre-effect snapshot cannot project prior nickname, review badge or document theme',()=>{
   const alice=structuredClone(model.EMPTY_DATA);alice.profile={...alice.profile,name:'PRIVATE Alice Owner A',theme:'silk'};
-  alice.attempts=[{id:'private-owner-attempt',qid:'owner-wrong-question',choice:0,correct:false,createdAt:'2026-10-12T00:00:00.000Z',seconds:12,mode:'first'}];
+  const question=require('./helpers/prepared-workspace-fixture.cjs').preparedWorkspaceImports(root)['@/lib/question-catalog'].QUESTIONS.find(q=>q.part===5);
+  alice.attempts=[{id:'private-owner-attempt',qid:question.id,choice:(question.correctIndex+1)%question.options.length,correct:false,createdAt:'2026-10-12T00:00:00.000Z',seconds:12,mode:'first'}];
   const storage=new Map([['lantern-v1-alice',JSON.stringify({data:alice})],['lantern-v1-bob:required-schema',JSON.stringify({schemaVersion:999})]]);
   const original=storage.get('lantern-v1-alice'),h=hookHarness(storage);h.render('alice');const readable=h.render('alice');
   const normal=shellProjection(readable);assert.doesNotMatch(normal.identityText,/PRIVATE Alice/);assert.equal(normal.props.reviewCount,1);assert.equal(normal.reviewBadge,true);assert.equal(normal.appliedTheme,'silk');

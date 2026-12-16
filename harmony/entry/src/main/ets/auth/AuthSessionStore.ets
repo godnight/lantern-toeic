@@ -2,6 +2,11 @@ import asset from '@ohos.security.asset';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { AUTH_SESSION_ALIAS } from './AuthConfiguration';
 
+export interface OfflineSessionCredential {
+  token: string;
+  expiresAt: number;
+}
+
 interface StoredSession {
   version: number;
   origin: string;
@@ -39,7 +44,7 @@ export class AuthSessionStore {
     return query;
   }
 
-  async load(origin: string): Promise<string | undefined> {
+  private async readCurrent(origin: string): Promise<StoredSession | undefined> {
     const query: asset.AssetMap = this.queryMap();
     query.set(asset.Tag.RETURN_TYPE, asset.ReturnType.ALL);
     let rows: asset.AssetMap[];
@@ -61,7 +66,31 @@ export class AuthSessionStore {
       await this.clear();
       return undefined;
     }
-    return record.token;
+    return record;
+  }
+
+  async load(origin: string): Promise<string | undefined> {
+    return (await this.readCurrent(origin))?.token;
+  }
+
+  async readForOffline(origin: string): Promise<OfflineSessionCredential | undefined> {
+    const record: StoredSession | undefined = await this.readCurrent(origin);
+    if (record === undefined || !Number.isSafeInteger(record.expiresAt) || record.expiresAt > Date.now() + 30 * 86400000) return undefined;
+    return { token: record.token, expiresAt: Math.min(record.expiresAt, Date.now() + 43200000) };
+  }
+
+  // A proof can refresh only the credential that produced it. Never add a
+  // missing record here: logout, expiry and account switches win.
+  async retainCurrent(origin: string, token: string, expiresAt: number): Promise<void> {
+    const record: StoredSession | undefined = await this.readCurrent(origin);
+    const now: number = Date.now();
+    if (record === undefined || record.token !== token || !Number.isSafeInteger(expiresAt) ||
+      expiresAt <= now || expiresAt > now + 30 * 86400000) throw new Error('Session retention unavailable');
+    if (Math.abs(expiresAt - record.expiresAt) < 60000) return;
+    record.expiresAt = expiresAt;
+    const changed: asset.AssetMap = new Map<asset.Tag, asset.Value>();
+    changed.set(asset.Tag.SECRET, ascii(JSON.stringify(record)));
+    await asset.update(this.queryMap(), changed);
   }
 
   async save(origin: string, token: string, maxAge: number): Promise<void> {

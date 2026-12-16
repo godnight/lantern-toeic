@@ -1,9 +1,10 @@
 'use client';
 
-import type {ReactNode} from 'react';
+import {useContext, type ReactNode} from 'react';
 import {ArrowRight,CalendarDays,Headphones,RotateCcw} from 'lucide-react';
 import type {Theme} from '@/lib/study-model';
 import {ThemeScene} from './ui-theme';
+import {TodayListeningSlot} from './today-listening-slot';
 import './kimi-pages.css';
 
 export type TodayDashboardProps = {
@@ -22,13 +23,16 @@ export type TodayDashboardProps = {
   onOpenPractice: () => void;
   onOpenReview: () => void;
   disabled?: boolean;
+  listeningActive?: boolean;
   notices?: ReactNode;
+  journey?: ReactNode;
 };
 
 /** Presentation only. The parent supplies projections and the existing workflow action. */
 export function TodayDashboard({theme='paper',dateLabel,wordTask,wordSummary,reviewSummary,
   practiceSummary='按专项选择练习',practiceLabel='选择题型',pendingPracticeCount=0,onPracticeRecords,onOpenPlan,onOpenPractice,onOpenReview,
-  disabled=false,notices}:TodayDashboardProps) {
+  disabled=false,listeningActive=true,notices,journey}:TodayDashboardProps) {
+  const Listening = useContext(TodayListeningSlot);
   const tasks=[
     {key:'practice',icon:Headphones,title:'听读练习',summary:practiceSummary,label:practiceLabel,onClick:onOpenPractice},
     {key:'review',icon:RotateCcw,title:'到期复习',summary:reviewSummary,label:'查看复习',onClick:onOpenReview},
@@ -39,7 +43,8 @@ export function TodayDashboard({theme='paper',dateLabel,wordTask,wordSummary,rev
     {notices}
     <div className="v040-today-lead">
       <div className="v040-word-action">{wordTask}</div>
-      <ThemeScene theme={theme} scene="todayRest" className="v041-today-calm"/>
+      {Listening && listeningActive && !disabled ? <Listening theme={theme}/> :
+        <ThemeScene theme={theme} scene="todayRest" className="v041-today-calm"/>}
     </div>
     <section aria-labelledby="v040-tasks-title">
       <div className="v040-section-heading"><h2 id="v040-tasks-title">今日安排</h2></div>
@@ -51,5 +56,6 @@ export function TodayDashboard({theme='paper',dateLabel,wordTask,wordSummary,rev
         </button>
       </div>)}</div>
     </section>
+    {journey}
   </div>;
 }

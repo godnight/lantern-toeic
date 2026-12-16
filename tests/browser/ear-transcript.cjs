@@ -1,0 +1,84 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
+const {pathToFileURL}=require('node:url'),{chromium}=require('playwright');
+const root=path.resolve(__dirname,'../..'),out=fs.mkdtempSync(path.join(os.tmpdir(),'lantern-ear-transcript-'));
+const fileUrl=name=>JSON.stringify(pathToFileURL(require.resolve(name)).href),posix=p=>p.replaceAll('\\','/');
+(async()=>{
+ const stage=path.join(out,'fixture');fs.mkdirSync(stage);
+ fs.writeFileSync(path.join(stage,'index.html'),'<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module" src="/entry.jsx"></script></html>');
+ fs.writeFileSync(path.join(stage,'entry.jsx'),`import '@/app/globals.css';import '${posix(path.join(root,'tests/browser/ear-background.fixture.jsx'))}';`);
+ const config=path.join(stage,'vite.config.mjs');fs.writeFileSync(config,`import react from ${fileUrl('@vitejs/plugin-react')};import tailwind from ${fileUrl('@tailwindcss/postcss')};export default {root:${JSON.stringify(posix(stage))},publicDir:false,plugins:[react()],css:{postcss:{plugins:[tailwind()]}},resolve:{alias:[{find:'@',replacement:${JSON.stringify(posix(root))}},{find:/^react$/,replacement:${JSON.stringify(posix(require.resolve('react')))}},{find:/^react\\/jsx-runtime$/,replacement:${JSON.stringify(posix(require.resolve('react/jsx-runtime')))}},{find:/^react-dom\\/client$/,replacement:${JSON.stringify(posix(require.resolve('react-dom/client')))}}],dedupe:['react','react-dom']},build:{outDir:'dist',emptyOutDir:true,copyPublicDir:false}};`);
+ const {build}=await import(pathToFileURL(require.resolve('vite')).href);await build({configFile:config,configLoader:'native',logLevel:'warn'});
+ const browser=await chromium.launch({headless:true,executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',args:['--mute-audio']});
+ let external=0;const errors=[],results=[];
+ try{
+  const context=await browser.newContext({viewport:{width:390,height:844}}),page=await context.newPage();
+  await context.route('**/*',route=>{
+   const url=new URL(route.request().url());if(url.origin!=='https://lantern.local'){external++;return route.abort();}
+   const base=url.pathname.startsWith('/audio/')||url.pathname.startsWith('/images/')||url.pathname.startsWith('/art/')?path.join(root,'public'):path.join(stage,'dist');
+   const file=path.resolve(base,'.'+(url.pathname==='/'?'/index.html':url.pathname));
+   if(!file.startsWith(base+path.sep)||!fs.existsSync(file))return route.fulfill({status:404,body:''});
+   return route.fulfill({body:fs.readFileSync(file),contentType:{'.js':'text/javascript','.css':'text/css','.html':'text/html','.mp3':'audio/mpeg','.png':'image/png','.webp':'image/webp'}[path.extname(file)]||'application/octet-stream'});
+  });
+  page.on('pageerror',e=>errors.push(e.message));await page.goto('https://lantern.local/');
+  const card=page.getByRole('region',{name:'磨耳朵'}),current=()=>page.locator('.ear-transcript [aria-current=true]');
+  await card.getByRole('button',{name:'播放「职场短句」'}).click();
+  await page.waitForFunction(()=>window.__earQA.state().playing&&window.__earQA.state().position>.2);
+  await card.getByRole('button',{name:'查看本组短句'}).click();
+  assert.equal(await current().count(),1);assert.match(await current().innerText(),/Keep a copy/);
+  await page.waitForFunction(()=>window.__earQA.state().item===1);assert.match(await current().innerText(),/project file/);
+  results.push('actual MP3 completion advances one highlighted sentence');
+  await page.evaluate(()=>window.__earQA.pause());
+  await page.evaluate(()=>{
+   window.__nativeCommands=[];
+   window.LanternEarHost={command(raw){const command=JSON.parse(raw);window.__nativeCommands.push(command);return JSON.stringify(window.__nativeState);}};
+   window.setEar=(playlist,item,position,playing=true)=>{
+    const list=window.__earQA.lists[playlist];
+    window.__nativeState={playlist,item,position,elapsed:list.items.slice(0,item).reduce((s,x)=>s+x.seconds,0)+position,total:list.seconds,playing,loading:false,error:false};
+    window.__lanternEarReceive(window.__nativeState);
+   };
+   window.setEar(0,60,1);
+  });
+  await page.waitForFunction(()=>document.querySelector('.ear-transcript').scrollTop>500);
+  assert.match(await current().innerText(),/61/);assert.equal(await current().evaluate(el=>{const a=el.getBoundingClientRect(),b=el.parentElement.getBoundingClientRect();return a.top>=b.top&&a.bottom<=b.bottom;}),true);
+  await page.screenshot({path:path.join(out,'following-390.png')});
+  const before=await page.locator('.ear-transcript').evaluate(el=>el.scrollTop);
+  await page.evaluate(()=>window.setEar(0,60,2));await page.waitForTimeout(40);
+  assert.equal(await page.locator('.ear-transcript').evaluate(el=>el.scrollTop),before);
+  results.push('native current-item callback positions row 61; per-tick updates do not scroll');
+  await page.locator('.ear-transcript').hover();await page.mouse.wheel(0,-900);
+  await page.getByRole('button',{name:'回到当前句'}).waitFor();await page.waitForTimeout(120);
+  const manual=await page.locator('.ear-transcript').evaluate(el=>el.scrollTop);
+  await page.evaluate(()=>window.setEar(0,68,1));await page.waitForTimeout(50);
+  assert.equal(await page.locator('.ear-transcript').evaluate(el=>el.scrollTop),manual);
+  await page.getByRole('button',{name:'回到当前句'}).click();
+  await page.waitForFunction(()=>{const el=document.querySelector('.ear-transcript [aria-current=true]'),a=el.getBoundingClientRect(),b=el.parentElement.getBoundingClientRect();return a.top>=b.top&&a.bottom<=b.bottom;});
+  assert.equal(await page.getByRole('button',{name:'回到当前句'}).count(),0);
+  results.push('manual browsing stays put across new sentence; explicit return resumes following');
+  await page.evaluate(()=>window.setEar(0,71,1,false));await page.getByRole('dialog').getByText('第 1 / 71 句 · 第 2 轮',{exact:true}).waitFor();
+  assert.match(await current().innerText(),/Keep a copy/);assert.match(await current().innerText(),/当前位置/);
+  await page.getByRole('button',{name:'关闭',exact:true}).click();
+  await page.evaluate(()=>{window.__LANTERN_HARMONY__.onAppState(false);window.__nativeState.item=100;window.__nativeState.position=1;window.__LANTERN_HARMONY__.onAppState(true);});
+  await card.getByRole('button',{name:'查看本组短句'}).click();
+  await page.waitForFunction(()=>document.querySelector('.ear-transcript [aria-current=true] .ear-line-number').textContent.startsWith('30'));
+  assert.equal(await page.locator('.ear-transcript .ear-line-item').count(),71);
+  results.push('pause, second round and simulated native background-return preserve current sentence');
+  await page.evaluate(()=>window.setEar(1,0,9.1));
+  await page.waitForFunction(()=>document.querySelector('.ear-transcript [aria-current=true]').textContent.includes('hanging'));
+  await page.evaluate(()=>window.setEar(1,0,12.227));
+  await page.waitForFunction(()=>document.querySelector('.ear-transcript [aria-current=true]').textContent.includes('pouring'));
+  await current().click();
+  assert.deepEqual(await page.evaluate(()=>window.__nativeCommands.at(-1)),{action:'play',playlist:1,item:0,position:12.227});
+  results.push('combined US/UK clip follows exact line boundaries and seek uses its recorded cue');
+  await page.evaluate(()=>window.setEar(0,40,1));await card.getByRole('button',{name:'查看本组短句'}).click();
+  await page.setViewportSize({width:320,height:568});
+  await page.evaluate(async()=>Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>{}))));
+  await page.waitForFunction(()=>{const el=document.querySelector('.ear-transcript [aria-current=true]'),a=el.getBoundingClientRect(),b=el.parentElement.getBoundingClientRect();return a.top>=b.top&&a.bottom<=b.bottom;});
+  await page.screenshot({path:path.join(out,'following-320.png')});
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  assert(await page.getByRole('dialog').evaluate(el=>{const r=el.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight+1;}));
+  assert.equal(external,0);assert.deepEqual(errors,[]);results.push('320 short screen keeps transcript scroll inside dialog with no horizontal overflow');
+  fs.writeFileSync(path.join(out,'report.json'),JSON.stringify({status:'PASS_SOURCE_COMPONENT_TRANSCRIPT',results,external,errors,limitations:'Real component/CSS and local MP3; native state/foreground callbacks are controlled inputs. Not a signed HAP or device acceptance.'},null,2));
+  console.log(JSON.stringify({out,checks:results.length}));
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);console.error('Artifacts: '+out);process.exitCode=1;});

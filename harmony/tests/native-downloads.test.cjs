@@ -59,6 +59,49 @@ function item(overrides={}) {
   };
 }
 const directory = 'file://docs/storage/Download/com.lantern.toeic';
+
+test('history recordings exported by the learning page reach the download directory', async () => {
+  const id = '7e288c53-0179-4631-be84-9fb15522c54e';
+  const names = [
+    ['speaking-2026-10-15T08-14-31-000Z-' + id + '.m4a', 'audio/mp4'],
+    ['speaking-2026-10-19T11-27-19-000Z-227cecc0-c512-4aaa-9324-dff8cb478039.wav', 'audio/wav'],
+    ['speaking-2026-10-15T08-14-31-000Z-legacy_id-1.webm', 'audio/webm;codecs=opus'],
+    ['speaking-2026-10-15T08-14-31-000Z-legacy_id-2.ogg', 'application/ogg'],
+    ['speaking-2026-10-15T08-14-31-000Z-a.wav', 'audio/x-wav'],
+    ['speaking-2026-10-15T08-14-31-000Z-b.m4a', 'audio/x-m4a'],
+  ];
+  for (const [name, mime] of names) {
+    const h = fixture();
+    const request = item({name, mime});
+    h.delegate.before(request);
+    assert.equal(h.pickers.length, 1, name);
+    h.pickers[0]([directory]);
+    await tick();
+    assert.equal(request.started, '/storage/Download/com.lantern.toeic/' + name.replace(/\.[^.]+$/, '-uuid-1$&'));
+    request.fullPath = request.started;
+    h.files.set(request.started, request.received);
+    h.delegate.finish(request);
+    assert.match(h.notices[0], /已保存/);
+  }
+});
+
+test('history recording names require a matching audio format, local origin and a safe basename', () => {
+  const h = fixture();
+  const name = 'speaking-2026-10-15T08-14-31-000Z-legacy_id-1.m4a';
+  for (const overrides of [
+    {name, mime:'audio/wav'}, {name, mime:'application/octet-stream'},
+    {name, mime:'audio/mp4', url:'blob:https://example.test/recording'},
+    {name:'speaking-note.m4a', mime:'audio/mp4'},
+    {name:name.replace('legacy_id-1', '../recording'), mime:'audio/mp4'},
+    {name:name.replace('legacy_id-1', ''), mime:'audio/mp4'},
+    {name:name + '.wav', mime:'audio/wav'},
+  ]) {
+    const request = item(overrides);
+    h.delegate.before(request);
+    assert.equal(request.cancelled, 1);
+  }
+  assert.equal(h.pickers.length, 0);
+});
 test('WAV recording downloads require the exact local name and audio MIME',async()=>{
  const h=fixture(),valid=item({name:'speaking-recording.wav',mime:'audio/wav'});h.delegate.before(valid);assert.equal(h.pickers.length,1);h.pickers[0]([directory]);await tick();assert.ok(valid.started.endsWith('.wav'));h.manager.invalidate();
  for(const overrides of [{name:'speaking-recording.wav',mime:'audio/webm'},{name:'other.wav',mime:'audio/wav'},{name:'../speaking-recording.wav',mime:'audio/wav'}]){const bad=item(overrides);h.delegate.before(bad);assert.equal(bad.cancelled,1);}assert.equal(h.pickers.length,1);

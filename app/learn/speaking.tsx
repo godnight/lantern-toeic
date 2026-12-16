@@ -11,6 +11,8 @@ import {createId,type Recording,type Speaking} from '@/lib/study-model';
 import {isNativeForeground,registerNativeBack,subscribeNativeState} from '@/lib/native-host';
 import {SpeechPlayer} from './practice';
 import {RecordingPlayer} from './recording-player';
+import {RestoreRecordingFile,type RestoreRecordingFile as RestoreFile} from './restore-recording-file';
+import {MissingRecordingAudioError} from '@/lib/recording-file-restore';
 import {recordingMediaTrace} from '@/lib/recording-media-diagnostics';
 import {createRecordingCaptureTrace} from '@/lib/recording-capture-diagnostics';
 import {createRecordingCapture,captureDuration,captureWarning,type RecordingCapture} from '@/lib/pcm-recorder';
@@ -38,7 +40,7 @@ const TASK_LABELS:Record<string,{label:string;description:string}>={
 };
 const clockText=(seconds:number)=>`${String(Math.floor(Math.max(0,seconds)/60)).padStart(2,'0')}:${String(Math.max(0,seconds)%60).padStart(2,'0')}`;
 function recordingTime(iso:string,timezone?:string){
- try{return formatStudyDate(iso,timezone,{month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});}catch{return '发生时间暂不可读';}
+ try{return formatStudyDate(iso,timezone,{year:'numeric',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});}catch{return '发生时间暂不可读';}
 }
 
 /** Original sample text and the exact natural-audio binding; no recording is needed to render it. */
@@ -61,21 +63,24 @@ export function SpeakingTaskCatalog({prompts,onOpen,disabled=false}:{prompts:Spe
 }
 
 /** Parent owns recordingUrl/player; loading errors retain recording metadata. */
-export function SpeakingRecordingHistory({recordings,timezone,nativeMode=false,onPlay}:{recordings:Recording[];timezone:string;nativeMode?:boolean;onPlay:(recording:Recording)=>Promise<void>}){
- const [loading,setLoading]=useState<string|null>(null);const [failed,setFailed]=useState<string|null>(null);
+export function SpeakingRecordingHistory({recordings,timezone,nativeMode=false,onPlay,onRestore}:{recordings:Recording[];timezone:string;nativeMode?:boolean;onPlay:(recording:Recording)=>Promise<void>;onRestore?:RestoreFile}){
+ const [loading,setLoading]=useState<string|null>(null);const [failed,setFailed]=useState<{id:string;missing:boolean}|null>(null);
+ const [restored,setRestored]=useState<{id:string;message:string}|null>(null);
  const playingRequest=useRef(0);const mounted=useRef(true);const loadingNow=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;playingRequest.current++;};},[]);
  const play=async(recording:Recording)=>{
   if(loadingNow.current)return;
-  loadingNow.current=true;const request=++playingRequest.current;setLoading(recording.id);setFailed(null);
-  try{await onPlay(recording);}catch{if(mounted.current&&request===playingRequest.current)setFailed(recording.id);}finally{if(mounted.current&&request===playingRequest.current){loadingNow.current=false;setLoading(null);}}
+  loadingNow.current=true;const request=++playingRequest.current;setLoading(recording.id);setFailed(null);setRestored(null);
+  try{await onPlay(recording);}catch(e){if(mounted.current&&request===playingRequest.current)setFailed({id:recording.id,missing:e instanceof MissingRecordingAudioError});}finally{if(mounted.current&&request===playingRequest.current){loadingNow.current=false;setLoading(null);}}
  };
  return <section className="speaking-history" aria-labelledby="speaking-history-title">
   <div className="speaking-section-heading"><h2 id="speaking-history-title">我的口语录音</h2><span>{recordings.length} 段</span></div>
   {recordings.length?<div className="speaking-recording-list">{recordings.slice().reverse().map(recording=><article className="speaking-recording-item" key={recording.id}>
    <div className="speaking-recording-row"><span className="speaking-recording-icon" aria-hidden="true"><Headphones size={20}/></span><div><h3>{recording.title}</h3><p><time dateTime={recording.createdAt}>{recordingTime(recording.createdAt,timezone)}</time> · {recording.duration} 秒 · {recordingFormat(recording)} · {nativeMode?'本机录音':recording.uploaded?'已同步':'本机录音'}</p></div><button type="button" className="button secondary" disabled={loading!==null} onClick={()=>void play(recording)} aria-label={`回听${recording.title}`}>{loading===recording.id?'读取中…':'回听'}<Play size={16}/></button></div>
    {recording.note?.startsWith('录音完整性提示：')&&<p className="speaking-notice error" role="alert">{recording.note}</p>}
-   {failed===recording.id&&<div className="speaking-notice error" role="alert"><strong>这段录音暂时无法读取</strong><p>本机音频未能读取，也可能没有已确认的云端副本。原记录与练习时间保留。</p><button type="button" className="button secondary" disabled={loading!==null} onClick={()=>void play(recording)}>重新读取<RotateCcw size={16}/></button></div>}
+   {failed?.id===recording.id&&<><div className="speaking-notice error" role="alert"><strong>这段录音暂时无法读取</strong><p>{failed.missing?'此设备缺少原音频。可选择以前保存的文件来恢复。':'本机音频未能读取，也可能没有已确认的云端副本。原记录与练习时间保留。'}</p><button type="button" className="button secondary" disabled={loading!==null} onClick={()=>void play(recording)}>重新读取<RotateCcw size={16}/></button></div>
+    {failed.missing&&onRestore&&<RestoreRecordingFile key={[recording.id,recording.createdAt,recording.mime,recording.duration,recording.title].join('|')} recording={recording} onRestore={onRestore} onDone={result=>{setFailed(null);setRestored({id:recording.id,message:result==='restored'?'原音频已恢复':'相同的原音频已存在'});}}/>}</>}
+   {restored?.id===recording.id&&<p role="status">{restored.message}</p>}
   </article>)}</div>:<div className="speaking-history-empty"><Mic size={24} aria-hidden="true"/><h3>还没有录音</h3><p>先完成一次专项练习，留住自己的起点。</p></div>}
   {loading&&<p className="speaking-reading-status" role="status">正在读取这段录音，原记录保持。</p>}
  </section>;
@@ -166,7 +171,7 @@ export default function SpeakingRoom({prompt,onClose,onSave,onFinish,nativeMode=
    if(feedback?.status==='ready')setPreviousFeedback(feedback);setFeedback(null);
     stream.current=acquired;if(useNativeAac)acquired.getTracks().forEach(track=>track.stop());beginning.current=false;setSelf([]);setSaved(false);setSaveError(false);setCaptureIssue('');setNativePending(false);deadline.current=Date.now()+prompt.prepSeconds*1000;changePhase('prep');setSeconds(prompt.prepSeconds);
    observeCapture('stream-acquired');
-  }catch{if(mounted.current&&generation===requestGeneration.current){observeCapture('permission-error');const message=nativeMode?'请在手机设置中允许微光托业使用麦克风，再重新准备。':'请在浏览器设置中允许使用麦克风，再重新准备。';setAccessError(message);toast.error(message);}}
+  }catch{if(mounted.current&&generation===requestGeneration.current){observeCapture('permission-error');const message=nativeMode?'请在手机设置中允许微光英语使用麦克风，再重新准备。':'请在浏览器设置中允许使用麦克风，再重新准备。';setAccessError(message);toast.error(message);}}
   finally{if(mounted.current&&generation===requestGeneration.current){acquiring.current=false;setBusy(false);}}
  };
  const cancelPrep=()=>{requestGeneration.current++;acquiring.current=false;if(recorder.current instanceof NativeAacRecorder)recorder.current.detach();releaseMicrophone();beginning.current=false;setBusy(false);setNativePending(false);changePhase('ready');setSeconds(prompt.prepSeconds);};

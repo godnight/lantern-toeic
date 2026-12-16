@@ -5,9 +5,11 @@ import {
   type ExamAttempt, type ExamDefinition, type ExamFormat, type ExamPackage, type ExamResult, type ExamSource, type InterruptionReason,
 } from './exam-model';
 import * as examModel from './exam-model';
-import {IdbSpool, beginManagedSpool, cleanupAbandonedSpools, createSpoolStores, readActiveAssetBlob, streamImport, restorePrepared, packageChunks, checkImportSignal, examTransferError, boundedFile,
+import {IdbSpool, beginManagedSpool, cleanupAbandonedSpools, createSpoolStores, readActiveAssetBlob, streamImport, restorePrepared, packageChunks, exportAiMediaStage, checkImportSignal, examTransferError, boundedFile,
   SPOOL_RUNS, SPOOL_CHUNKS, type ExamInputFile, type StreamStage, type StreamManifest, type StreamPackage, type StreamPrepared, type StreamHashFactory} from './exam-stream-adapter';
 import {jsonInputFile, jsonChunks, BlobChunkWriter} from './exam-json-writer';
+import {examBackupAiMetadata, type AiExportMetadata} from './ai-export-metadata';
+import {getExamAiSource} from './ai-content-provenance';
 
 export type ExamSummary = {
   key: string; id: string; version: number; title: string; source: ExamSource;
@@ -15,14 +17,14 @@ export type ExamSummary = {
   listeningDurationMs?: number; format?: ExamFormat;
 };
 export type SavedExamAttempt = { attempt: ExamAttempt; result?: ExamResult };
-export type ExamBackup = { kind: 'lantern-exam-backup'; schemaVersion: 1; ownerId: string; packages: ExamPackage[]; attempts: ExamAttempt[] };
+export type ExamBackup = { kind: 'lantern-exam-backup'; schemaVersion: 1; ownerId: string; packages: ExamPackage[]; attempts: ExamAttempt[]; metadata?:AiExportMetadata };
 type CatalogRow = ExamSummary & { ownerId: string; definition: Omit<ExamPackage, 'assets'> };
 export type ExamView = ExamDefinition & {assets: {id: string; mime: ExamPackage['assets'][number]['mime']; bytes: number}[]};
 type LegacyPackageRow = {ownerId: string; key: string; exam: ExamPackage};
 type StreamPackageRow = {ownerId: string; key: string; runId: string; package: StreamPackage};
 type PackageRow = LegacyPackageRow | StreamPackageRow;
 type LegacyCopyGuard = {key: string; fingerprint: string; accountIsCurrent: () => boolean};
-type ImportOptions = {signal?: AbortSignal; expected?: {examId: string; version: number; title: string; format?: ExamFormat; bytes: number; sha256: string}; migration?: {key: string; fingerprint: string}; legacyCopy?: LegacyCopyGuard};
+type ImportOptions = {signal?: AbortSignal; expected?: {examId: string; version: number; title: string; format?: ExamFormat; bytes: number; sha256: string}; migration?: {key: string; fingerprint: string}; legacyCopy?: LegacyCopyGuard; accountIsCurrent?: () => boolean};
 const LEGACY_DEVICE_OWNER = 'harmony-local-device';
 const NATIVE_ACCOUNT_OWNER = /^harmony-usr_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type AttemptRow = SavedExamAttempt & { ownerId: string; id: string };
@@ -164,15 +166,18 @@ export class ExamRepository {
         if (expected && (result.inputBytes !== expected.bytes || result.rawSha256 !== expected.sha256 || incoming.definition.id !== expected.examId || incoming.definition.version !== expected.version || incoming.definition.title !== expected.title || incoming.definition.format !== expected.format)) throw new Error('题包原文件校验或目录身份不匹配，未导入');
         if (options.migration && (incoming.key !== options.migration.key || incoming.fingerprint !== options.migration.fingerprint)) throw new Error('旧题包内容与原摘要不符，原题包保留');
         if (options.legacyCopy && (incoming.key !== options.legacyCopy.key || incoming.fingerprint !== options.legacyCopy.fingerprint)) throw new Error('旧题包内容与所选摘要不符，未复制');
-        const outcome = await this.commitStream(stage, result.manifest, now, signal, options.migration, options.legacyCopy);
+        const outcome = await this.commitStream(stage, result.manifest, now, signal, options.migration, options.legacyCopy, options.accountIsCurrent);
         active = result.manifest.packages.length > 0;
         return {status: outcome.packagesAdded ? 'imported' : 'unchanged', summary: outcome.summary!};
       } finally {if (stage && !active) await stage.discard().catch(() => {});}
     }, options.signal);
   }
-  private async commitStream(stage: StreamStage, manifest: StreamManifest, now: number, signal: AbortSignal, migration?: {key: string; fingerprint: string}, legacyCopy?: LegacyCopyGuard): Promise<{packagesAdded: number; attemptsAdded: number; summary?: ExamSummary}> {
+  private async commitStream(stage: StreamStage, manifest: StreamManifest, now: number, signal: AbortSignal, migration?: {key: string; fingerprint: string}, legacyCopy?: LegacyCopyGuard, accountIsCurrent?: () => boolean): Promise<{packagesAdded: number; attemptsAdded: number; summary?: ExamSummary}> {
     let result: {packagesAdded: number; attemptsAdded: number; summary?: ExamSummary} | undefined;
-    await stage.activate(manifest, {stores: [...STORES, SPOOL_CHUNKS], signal, ...(legacyCopy ? {finalGuard: () => {if (!legacyCopy.accountIsCurrent()) throw new Error('账号已切换，旧题包未复制');}} : {}), write: async (tx, incoming) => {
+    await stage.activate(manifest, {stores: [...STORES, SPOOL_CHUNKS], signal, ...(legacyCopy || accountIsCurrent ? {finalGuard: () => {
+      if (legacyCopy && !legacyCopy.accountIsCurrent()) throw new Error('账号已切换，旧题包未复制');
+      if (accountIsCurrent && !accountIsCurrent()) throw new Error('模考页面或账号范围已关闭，内置题包未导入');
+    }} : {}), write: async (tx, incoming) => {
       const [existing, history] = await Promise.all([this.owned<CatalogRow>(tx, 'catalog'), this.owned<AttemptRow>(tx, 'attempts')]);
       if (legacyCopy) {
         if (!NATIVE_ACCOUNT_OWNER.test(this.ownerId) || !legacyCopy.accountIsCurrent() || incoming.kind !== 'package' || incoming.packages.length !== 1 || incoming.attempts.length || migration) throw new Error('旧题包复制目标或范围无效');
@@ -288,6 +293,14 @@ export class ExamRepository {
   async listAttempts(): Promise<SavedExamAttempt[]> {
     return this.transaction(['attempts'], 'readonly', async tx => (await this.owned<AttemptRow>(tx, 'attempts')).map(r => ({ attempt: r.attempt, ...(r.result ? { result: r.result } : {}) })).sort((a, b) => b.attempt.startedAt - a.attempt.startedAt || b.attempt.ordinal - a.attempt.ordinal));
   }
+  async readSubmittedSource(attemptId:string) {
+    return this.transaction(['attempts','catalog'],'readonly',async tx=>{
+      const row=await request<AttemptRow|undefined>(tx.objectStore('attempts').get([this.ownerId,attemptId]));
+      if(!row?.result||row.attempt.status!=='submitted')return null;
+      const source=await this.catalog(tx,examKey({id:row.attempt.examId,version:row.attempt.examVersion}));
+      return {exam:source.definition,attempt:validateAttempt(row.attempt,source.definition,this.ownerId,source.fingerprint)};
+    });
+  }
   async startAttempt(key: string, now = Date.now(), attemptId = randomId()): Promise<SavedExamAttempt> {
     return this.transaction(['catalog', 'attempts'], 'readwrite', async tx => {
       const exam = await this.catalog(tx, key), history = await this.owned<AttemptRow>(tx, 'attempts');
@@ -352,16 +365,24 @@ export class ExamRepository {
       const emit = async (chunk: Uint8Array) => {checkImportSignal(signal); bytes += chunk.byteLength; if (bytes > EXAM_LIMITS.backupBytes) throw new Error('完整备份超过导出限额'); await writer.write(chunk);};
       try {
         const snapshot = await this.backupSnapshot(), encoder = new TextEncoder();
+        const metadataPackages:{id:string;version:number;fingerprint:string;assetIds:string[]}[]=[];
         await emit(encoder.encode('{"kind":"lantern-exam-backup","schemaVersion":1,"ownerId":' + JSON.stringify(this.ownerId) + ',"packages":['));
         for (let index = 0; index < snapshot.catalog.length; index++) {
           if (index) await emit(encoder.encode(','));
           const item = snapshot.catalog[index], {prepared, stage} = await this.preparedPackage(item.key, true, signal);
           const current = await this.transaction(['catalog'], 'readonly', tx => this.catalog(tx, item.key));
           if (current.fingerprint !== item.fingerprint) throw new Error('导出期间题包身份改变，请重试');
-          for await (const chunk of packageChunks(prepared, stage)) await emit(chunk);
+          metadataPackages.push({id:item.id,version:item.version,fingerprint:item.fingerprint,assetIds:prepared.canonical!.assets.map(asset=>asset.id)});
+          const exportStage=await exportAiMediaStage(prepared,stage,getExamAiSource(item),{signal,maxAssetBytes:EXAM_LIMITS.assetBytes,maxImageBytes:EXAM_LIMITS.imageBytes});
+          for await (const chunk of packageChunks(prepared, exportStage)) await emit(chunk);
         }
         await emit(encoder.encode('],"attempts":'));
         for (const chunk of jsonChunks(snapshot.attempts, {signal})) await emit(chunk);
+        const metadata = examBackupAiMetadata(metadataPackages);
+        if (metadata) {
+          await emit(encoder.encode(',"metadata":'));
+          for (const chunk of jsonChunks(metadata, {signal})) await emit(chunk);
+        }
         await emit(encoder.encode('}')); checkImportSignal(signal); await writer.close?.();
       } catch (error) {await writer.abort?.(error); throw error;}
     }, options.signal);
@@ -395,6 +416,30 @@ export class ExamRepository {
 
 }
 
+const EXAM_DATABASE = 'lantern-private-exams-v1';
+
+/** A plan may inspect existing grades without creating a database, upgrading it or cleaning import spools. */
+export async function readStoredExamAttempts(ownerId: string, options: { factory?: IDBFactory; name?: string } = {}): Promise<SavedExamAttempt[]> {
+  assertOwner(ownerId);
+  const factory = options.factory ?? globalThis.indexedDB;
+  if (!factory) throw new Error('本机模考存储不可用');
+  const db = await new Promise<IDBDatabase | null>((resolve, reject) => {
+    const open = factory.open(options.name ?? EXAM_DATABASE);
+    let absent = false;
+    open.onupgradeneeded = event => {
+      absent = event.oldVersion === 0;
+      open.transaction?.abort();
+    };
+    open.onerror = () => absent && open.error?.name === 'AbortError' ? resolve(null) : reject(open.error);
+    open.onsuccess = () => resolve(open.result);
+  });
+  if (!db) return [];
+  try {
+    if (db.version > 4) throw new Error('本机模考记录版本尚未支持');
+    return await new ExamRepository(db, ownerId).listAttempts();
+  } finally { db.close(); }
+}
+
 export async function openExamRepository(ownerId: string, options: { factory?: IDBFactory; name?: string; hashFactory?: StreamHashFactory } = {}): Promise<ExamRepository> {
   assertOwner(ownerId);
   const factory = options.factory ?? globalThis.indexedDB;
@@ -402,7 +447,7 @@ export async function openExamRepository(ownerId: string, options: { factory?: I
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     let blocked = false;
     // The version gate prevents older code from ignoring stored format profiles or LC durations.
-    const r = factory.open(options.name ?? 'lantern-private-exams-v1', 4);
+    const r = factory.open(options.name ?? EXAM_DATABASE, 4);
     r.onupgradeneeded = () => {
       createSpoolStores(r.result);
       for (const name of STORES) {

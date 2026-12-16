@@ -34,12 +34,16 @@ export class SpeakingMediaHost {
   private session: SpeakingMediaSession | undefined = undefined;
   private seen: Set<string> = new Set<string>();
   private unsubscribe: () => void;
+  private beforeCapture: () => Promise<void>;
+  private captureBarriers: number = 0;
 
   constructor(controller: webview.WebviewController, context: () => common.UIAbilityContext,
-    active: () => boolean, provider: TrustedOwnerProvider) {
+    active: () => boolean, provider: TrustedOwnerProvider, beforeCapture: () => Promise<void> = () => Promise.resolve()) {
     this.controller = controller; this.context = context; this.active = active; this.provider = provider;
     this.unsubscribe = provider.subscribe(() => this.invalidate());
+    this.beforeCapture = beforeCapture;
   }
+  busy(): boolean { return this.captureBarriers > 0 || (this.session?.busy() ?? false); }
 
   attach(): boolean {
     if (this.disposed) return false;
@@ -87,10 +91,11 @@ export class SpeakingMediaHost {
         if (input === undefined || this.seen.has(input.id)) return;
         if (this.seen.size >= 4096) { this.invalidate(); return; }
         this.seen.add(input.id);
-        session.dispatch(input).catch(() => {
+        if (input.action === 'start') this.captureBarriers++;
+        (input.action === 'start' ? this.beforeCapture() : Promise.resolve()).then(() => session.dispatch(input)).catch(() => {
           this.send(sequence, { version: 1, id: input.id, captureId: input.captureId,
             generation: input.generation, state: 'UNKNOWN_CAPTURE', revision: 0, errorCode: 'READ_FAILED' });
-        });
+        }).finally(() => { if (input.action === 'start') this.captureBarriers--; });
       });
       if (!this.documentLive(sequence) || this.provider.snapshot() === undefined) { this.invalidate(); return 'UNSUPPORTED'; }
       this.controller.postMessage('LANTERN_SPEAKING_PORT_V1:' + request.nonce, [this.offered], APP_ORIGIN);

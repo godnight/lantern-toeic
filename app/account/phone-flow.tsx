@@ -70,11 +70,9 @@ export default function PhoneFlow({purpose,transport,onMutation,challenge:resume
     {phase==='loading'&&<p role="status">正在核对手机号服务能力……</p>}
     {phase==='unavailable'&&<p role="status">手机号服务尚未配置，当前不能发送短信、绑定或登录。</p>}
     {phase==='unknown'&&<p role="alert">手机号服务状态无法确认，请重新核对；当前操作已暂停。</p>}
-    <p className="small muted">仅支持中国大陆 +86。格式合法不代表已验证；账号记录仍属于原稳定身份。</p>
     {phase==='ready'&&<form onSubmit={event=>void submit(event)} style={{display:'grid',gap:12}}>
       <label className="field" htmlFor={id+'-number'}>手机号（+86）<input id={id+'-number'} name="phone" type="tel" inputMode="tel" autoComplete="tel-national" value={phone}
-        disabled={disabled||busy} onChange={event=>{setPhone(event.target.value);clearChallenge();setMessage('');}} required aria-describedby={id+'-help'}/></label>
-      <p id={id+'-help'} className="small muted">输入 11 位手机号或完整 +86 号码。</p>
+        disabled={disabled||busy} onChange={event=>{setPhone(event.target.value);clearChallenge();setMessage('');}} required/></label>
       <button type="button" className="button secondary" disabled={blocked||!normalized||resendSeconds>0} onClick={()=>void send()}>
         {busy?'正在处理……':resendSeconds>0?`${resendSeconds} 秒后可重发`:challenge?'重新发送验证码':'发送验证码'}</button>
       {challenge&&<><label className="field" htmlFor={id+'-code'}>短信验证码<input id={id+'-code'} name="code" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code}

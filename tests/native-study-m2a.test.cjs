@@ -132,3 +132,44 @@ test('real candidate gateway response can be projected without copying private r
  const local=snapshot({owner:user.id}),before=plain(local.data.profile),priorRecordings=plain(local.data.recordings),projected=project(local,await response.json(),lease(user.id));
  assert.deepEqual(plain(projected.data.profile),before);assert.deepEqual(plain(projected.data.recordings),priorRecordings);assert.equal(projected.data.checkins[0].id,event.id);assert.match(projected.download.checkpoint,/^n1\./);
 });
+
+test('versioned practice wire omits the local grade and fixes every immutable fact in the receipt',async()=>{
+ const a=attempt(),version='practice-v1:'+'f'.repeat(64),op={id:randomUUID(),owner,type:'attempt',data:a,firstAttemptId:a.id,catalogVersion:version};
+ const {wire}=await native.prepareNativePracticeUpload(op,lease());
+ const {correct,mode,...input}=a;
+ assert.deepEqual(plain(wire.data),{...input,firstAttemptId:a.id,catalogVersion:version});
+ for(const bad of [{...op,catalogVersion:undefined},{...op,firstAttemptId:undefined},{...op,firstAttemptId:randomUUID()},{...op,owner:other},
+                   {...op,type:'questionMark'},{...op,data:{...a,other:true}}])await assert.rejects(native.prepareNativePracticeUpload(bad,lease()));
+ const grade={...wire.data,correct:!correct,mode},receipt={ok:true,id:op.id,owner,attempt:grade};
+ assert.deepEqual(plain(native.parseNativePracticeReceipt(receipt,wire,owner)),grade);
+ for(const bad of [{ok:true},{...receipt,id:randomUUID()},{...receipt,owner:other},
+                    ...[{choice:2},{correct:'yes'},{mode:'review'},{catalogVersion:'practice-v1:'+'b'.repeat(64)},{seconds:a.seconds+1}].map(delta=>({...receipt,attempt:{...grade,...delta}}))]){
+  assert.throws(()=>native.parseNativePracticeReceipt(bad,wire,owner));
+ }
+ const change={kind:'attempt',id:a.id,data:grade},c=checkin(),payload=page({syncProtocol:'native-practice-v2',changes:[change,{kind:'checkin',id:c.id,data:c}]});
+ assert.deepEqual(plain(native.parseNativePracticePage(payload,owner)).changes,payload.changes);
+ for(const bad of [{...payload,syncProtocol:'native-m2a-v1'},{...payload,owner:other},{...payload,hasProfile:true},
+                   ...[{...change,kind:'profile'},{...change,data:a},{...change,id:randomUUID()},{...change,data:{...grade,mode:'review'}}].map(row=>({...payload,changes:[row]}))]){
+  assert.throws(()=>native.parseNativePracticePage(bad,owner));
+ }
+});
+
+test('practice v2 preserves paired confidence and question hash through submission, grade and page',async()=>{
+ const a=attempt({confidence:'uncertain',contentHash:'b'.repeat(64)}),version='practice-v1:'+'a'.repeat(64);
+ const op={id:randomUUID(),owner,type:'attempt',data:a,firstAttemptId:a.id,catalogVersion:version};
+ const {wire}=await native.prepareNativePracticeUpload(op,lease());
+ assert.equal(wire.data.confidence,a.confidence);assert.equal(wire.data.contentHash,a.contentHash);
+ const grade={...wire.data,correct:a.correct,mode:a.mode},receipt={id:op.id,owner,ok:true,attempt:grade};
+ assert.deepEqual(plain(native.parseNativePracticeReceipt(receipt,wire,owner)),grade);
+ const payload=page({syncProtocol:'native-practice-v2',changes:[{kind:'attempt',id:a.id,data:grade}]});
+ assert.deepEqual(plain(native.parseNativePracticePage(payload,owner)).changes[0].data,grade);
+ const {confidence,contentHash,...legacy}=grade;
+ for(const value of [legacy,{...grade,confidence:'certain'},{...grade,contentHash:'c'.repeat(64)}]){
+  assert.throws(()=>native.parseNativePracticeReceipt({...receipt,attempt:value},wire,owner));
+ }
+ for(const bad of [{...a,contentHash:undefined},{...a,confidence:undefined},{...a,confidence:'invalid'}]){
+  await assert.rejects(native.prepareNativePracticeUpload({...op,data:bad},lease()));
+ }
+ await assert.rejects(native.prepareNativeUpload(op,lease()));
+ assert.throws(()=>native.parseNativePracticePage({...payload,syncProtocol:'native-practice-v1'},owner));
+});

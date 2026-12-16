@@ -28,6 +28,109 @@ async function start(value,queue=[questions[0]],options={}){const result=await v
 async function session(value,id){return (await value.readProjection()).sessions.find(item=>item.id===id);}
 async function complete(value,id,count=1){for(let cursor=0;cursor<count;cursor++){assert.ok(['applied','replayed'].includes((await value.submit(id,0,12,cursor)).status));assert.ok(['applied','replayed'].includes((await value.next(id,cursor)).status));}}
 
+test('lost publication acknowledgement settles only against the identical group lineage after another device claims it',async()=>{
+ const queue=[question('r1',{part:5}),question('r2',{part:5}),question('r3',{part:5})];
+ const {value,facts}=await setup({questions:queue});
+ try{
+  const id=await start(value,queue,{task:{origin:{kind:'reading',part:5},label:'Part 5'}});
+  assert.equal((await value.submit(id,0,7,0)).status,'applied');assert.equal((await value.next(id,0)).status,'applied');
+  const device=crypto.randomUUID();
+  const unavailable={preflight:async()=>{throw Error('route not available');},write:async()=>assert.fail('unexpected network write')};
+  assert.equal((await value.offerGroup(id,device)).status,'updated');
+  assert.equal((await value.offerGroup(id,device,unavailable)).status,'blocked');
+  assert.equal((await session(value,id)).offlineResumeAllowed,true);
+  assert.equal((await value.resume(id,undefined,async()=>crypto.randomUUID())).status,'blocked');
+  assert.equal((await value.resume(id,undefined,async()=>device)).status,'restored');
+  // A delayed background job from before the local resume may no longer send this offer.
+  assert.equal((await value.offerGroup(id,device,{async preflight(){assert.fail('stale preflight');},async write(){assert.fail('stale write');}})).status,'updated');
+  assert.equal(!!(await session(value,id)).offeredToDevice,false);
+  assert.equal((await value.offerGroup(id,device)).status,'updated');
+  let offered,visible;
+  const channel={async write(body){
+    if(!offered){offered=structuredClone(body.group);throw Error('response lost');}
+    throw Object.assign(Error('already claimed'),{code:'group-conflict'});
+  },async list(){return [visible];}};
+  assert.equal((await value.offerGroup(id,device,channel)).status,'blocked');
+  assert.equal((await value.submit(id,1,2,1)).status,'blocked');
+  assert.equal((await value.resume(id,undefined,async()=>device)).status,'blocked');
+  visible={revision:2,claimedBy:crypto.randomUUID(),group:{...offered,timezone:'UTC'}};
+  assert.equal((await value.offerGroup(id,device,channel)).status,'blocked');
+  assert.equal((await session(value,id)).offerPending,true);
+  visible.group={...offered};
+  assert.equal((await value.offerGroup(id,device,channel)).status,'updated');
+  assert.equal((await session(value,id)).offerPending,false);assert.equal((await session(value,id)).offeredToDevice,true);
+  assert.equal(facts.attempts.size,1);
+ }finally{value.close();}
+});
+
+test('a superseding group revision needs the same reserved IDs and real local first and review facts before the original owner can take it back',async()=>{
+ const queue=['q1','q2','q3'].map(q=>question(q,{part:5})),facts=legacy(),accepted=[];
+ const {value}=await setup({questions:queue,facts,confirmedAttempts:()=>accepted,firstAttemptsFor:qid=>[...facts.attempts.values()].filter(a=>a.qid===qid&&a.mode==='first')});
+ try{
+  const id=await start(value,queue,{task:{origin:{kind:'reading',part:5},label:'Part 5'}}),device=crypto.randomUUID();
+  await complete(value,id);await value.offerGroup(id,device);
+  let sent,later,claims=0;const channel={async list(){return [later];},async write(request){
+   if(request.action==='claim'){claims++;return {ok:true,owner:scope.ownerId,groupId:id,revision:4,claimedBy:device};}
+   if(!sent){sent=structuredClone(request.group);throw Error('lost response');}
+   throw Object.assign(Error('newer revision'),{code:'group-conflict'});
+  }};
+  assert.equal((await value.offerGroup(id,device,channel)).status,'blocked');
+  const group=structuredClone(sent);group.steps[1].initialSeen=true;group.cursor=group.answered=2;later={revision:3,claimedBy:null,group};
+  // Missing first, then missing review: a service list row alone cannot release the original offer.
+  assert.equal((await value.offerGroup(id,device,channel)).status,'blocked');
+  const first={id:crypto.randomUUID(),qid:'q2',mode:'first',choice:0,correct:true,seconds:3,createdAt:stamp};
+  facts.attempts.set(first.id,first);assert.equal((await value.offerGroup(id,device,channel)).status,'blocked');
+  const review={...first,id:sent.steps[1].attemptId,mode:'review',choice:1,correct:false};facts.attempts.set(review.id,review);
+  assert.equal((await value.receiveGroup(later,device,channel)).status,'blocked');assert.equal(claims,0);
+  // A pending local first (even a correctly graded one) cannot authorize a claim.
+  const other=crypto.randomUUID();accepted.push({...first,id:other,catalogVersion:group.catalogVersion,firstAttemptId:other});
+  assert.equal((await value.receiveGroup(later,device,channel)).status,'blocked');assert.equal(claims,0);
+  accepted[0]={...first,catalogVersion:group.catalogVersion,firstAttemptId:first.id};accepted.push({...review,catalogVersion:group.catalogVersion,firstAttemptId:other});
+  assert.equal((await value.receiveGroup(later,device,channel)).status,'blocked');assert.equal(claims,0);
+  accepted[1].firstAttemptId=first.id;
+  const changed=structuredClone(group);changed.steps[2].stepId=crypto.randomUUID();
+  later.group=changed;assert.equal((await value.offerGroup(id,device,channel)).status,'blocked');assert.equal((await session(value,id)).offerPending,true);
+  later.group=group;assert.equal((await value.offerGroup(id,device,channel)).status,'conflict');assert.equal((await session(value,id)).offerPending,false);
+  assert.equal((await value.submit(id,0,1,1)).status,'blocked');
+  assert.equal((await value.receiveGroup(later,device,channel)).status,'restored');
+  const restored=await session(value,id);assert.equal(claims,1);assert.equal(restored.cursor,2);assert.equal(restored.steps[1].attempt.id,review.id);assert.equal(restored.steps[0].attempt.id,sent.steps[0].attemptId);
+  assert.equal(facts.attempts.size,3);
+ }finally{value.close();}
+});
+
+test('only a matching rejection releases its offer; two competing firsts remain required until their actual owner facts arrive',async()=>{
+ const queue=['one','two','three','four'].map(q=>question(q,{part:5})),facts=legacy();
+ const {value}=await setup({questions:queue,facts,firstAttemptsFor:qid=>[...facts.attempts.values()].filter(a=>a.qid===qid&&a.mode==='first')});
+ try{
+  const id=await start(value,queue,{task:{origin:{kind:'reading',part:5},label:'Part 5'}}),device=crypto.randomUUID();
+  await complete(value,id);await value.offerGroup(id,device);
+  const before=await session(value,id);
+  const conflicts=queue.slice(1,3).map(q=>({qid:q.id,firstAttemptId:crypto.randomUUID()}));
+  let mutate=proof=>proof;
+  const channel={async write({group,baseRevision}){
+   const order=['id','chainId','catalogVersion','questionIds','unitIds','steps','cursor','answered','startedAt','timezone','checkinId','settlementCommandId','label'];
+   const ordered=Object.fromEntries(order.map(k=>[k,group[k]]));
+   ordered.steps=group.steps.map(({stepId,attemptId,commandId,initialSeen})=>({stepId,attemptId,commandId,initialSeen}));
+   const proof=mutate({code:'group-offer-first-conflict',owner:scope.ownerId,groupId:id,device,baseRevision,groupHash:crypto.createHash('sha256').update(JSON.stringify(ordered)).digest('hex'),conflicts});
+   throw Object.assign(Error('refusal'),{code:'group-offer-first-conflict',proof});
+  }};
+  for(const change of [{owner:'other'},{device:crypto.randomUUID()},{groupId:'other'},{baseRevision:1},{groupHash:'0'.repeat(64)},{conflicts:[...conflicts].reverse()},{conflicts:[conflicts[0],conflicts[0]]},{conflicts:[{qid:'one',firstAttemptId:crypto.randomUUID()}]},{conflicts:[{qid:'two',firstAttemptId:before.steps[0].attemptId}]}]){
+   mutate=p=>({...p,...change});assert.equal((await value.offerGroup(id,device,channel)).status,'blocked');
+   assert.equal((await session(value,id)).offerPending,true);
+  }
+  mutate=p=>p;assert.equal((await value.offerGroup(id,device,channel)).status,'conflict');
+  assert.equal((await value.resume(id)).status,'restored');
+  for(const [i,conflict] of conflicts.entries()){
+   assert.equal((await value.submit(id,1,2,i+1)).status,'blocked');
+   facts.attempts.set(conflict.firstAttemptId,{id:conflict.firstAttemptId,qid:conflict.qid,mode:'first',choice:0,correct:true,seconds:5,createdAt:stamp});
+   assert.equal((await value.submit(id,1,2,i+1)).status,'applied');assert.equal((await value.next(id,i+1)).status,'applied');
+   const step=(await session(value,id)).steps[i+1];assert.equal(step.attempt.id,before.steps[i+1].attemptId);assert.equal(step.attempt.mode,'review');
+  }
+  const after=await session(value,id);assert.deepEqual(plain(after.steps[0]),plain(before.steps[0]));
+  assert.equal((await value.submit(id,0,6,3)).status,'applied');assert.equal((await session(value,id)).steps[3].attempt.mode,'first');
+ }finally{value.close();}
+});
+
 test('start reserves stable queue, complete units, first-seen flags and settlement identity without writing facts',async()=>{
  const {value,facts}=await setup(),id=await start(value,[questions[2],questions[3]],{initialSeenQids:['c']});
  const state=await session(value,id);assert.deepEqual(plain(state.questionIds),['c','d']);assert.deepEqual(plain(state.unitIds),['group:3:talk']);assert.equal(state.steps[0].initialSeen,true);assert.equal(state.steps[1].initialSeen,false);assert.notEqual(state.steps[0].attemptId,state.steps[1].attemptId);assert.match(state.settlement.checkinId,/^[0-9a-f-]{36}$/);assert.equal(facts.attempts.size,0);assert.equal(facts.checkins.size,0);
@@ -52,6 +155,11 @@ test('a failed legacy write keeps original choice, seconds and timestamp pending
 test('prepared answer refuses a different choice; same original choice retries the frozen payload',async()=>{
  const {value,facts}=await setup(),id=await start(value);facts.state.attemptMode='fail';await value.submit(id,1,20,0);
  assert.equal((await value.submit(id,0,21,0)).reason,'practice-answer-frozen');assert.equal(facts.state.attemptWrites,1);facts.state.attemptMode='ok';assert.equal((await value.submit(id,1,44,0)).status,'applied');assert.equal([...facts.attempts.values()][0].seconds,20);value.close();
+});
+test('prepared confidence and question identity remain frozen across restart and retry',async()=>{
+ const {value,facts,factory}=await setup(),id=await start(value);facts.state.attemptMode='fail';
+ assert.equal((await value.submit(id,0,20,0,undefined,'uncertain')).status,'pending');const before=await session(value,id);assert.equal(before.steps[0].confidence,'uncertain');const original=plain((await value.repository.read('sessions',id)).value.steps[0].pendingPayload);assert.equal(original.contentHash,model.questionContentHash(questions[0]));value.close();
+ facts.state.attemptMode='ok';const restarted=await setup({factory,facts});assert.equal((await restarted.value.submit(id,0,100,0,undefined,'certain')).status,'applied');assert.deepEqual(facts.attempts.get(original.id),original);assert.equal(facts.attempts.size,1);restarted.value.close();
 });
 test('false after a successful journal write is confirmed by fresh read and counts once',async()=>{
  const {value,facts}=await setup(),id=await start(value);facts.state.attemptMode='false-after';assert.equal((await value.submit(id,0,9,0)).status,'applied');assert.equal((await value.submit(id,0,99,0)).status,'replayed');assert.equal(facts.attempts.size,1);assert.equal(facts.state.attemptWrites,1);value.close();
@@ -81,6 +189,35 @@ test('IDB abort during prepare leaves no legacy attempt and no prepared command'
  IDBObjectStore.prototype.put=function(data,...args){const result=original.call(this,data,...args);if(this.name==='sessions'&&data.id===id&&data.value.steps[0].status==='prepared')result.addEventListener('success',()=>this.transaction.abort());return result;};
  let result;try{result=await value.submit(id,0,5,0);}finally{IDBObjectStore.prototype.put=original;}
  assert.equal(result.status,'blocked');assert.equal(facts.attempts.size,0);assert.equal((await session(value,id)).steps[0].status,'unanswered');assert.equal((await value.repository.list('commands')).length,0);value.close();
+});
+test('unavailable media blocks a new answer before preparing a first or repeat attempt',async()=>{
+ for(const initialSeenQids of [[],['a']]){
+  const {value,facts}=await setup(),id=await start(value,[questions[0]],{initialSeenQids});
+  const before=plain((await value.repository.read('sessions',id)).value);
+  const result=await value.submit(id,1,9,0,()=>false);
+  assert.equal(result.status,'blocked');assert.equal(result.reason,'practice-media-unavailable');
+  assert.deepEqual(plain((await value.repository.read('sessions',id)).value),before);
+  assert.equal((await value.repository.list('commands')).length,0);assert.equal(facts.attempts.size,0);assert.equal(facts.state.attemptWrites,0);
+  assert.equal((await value.submit(id,1,9,0,()=>true)).status,'applied');assert.equal(facts.attempts.size,1);value.close();
+ }
+});
+test('media failure during prepare rolls back the actual IDB transaction and leaves no attempt or command',async()=>{
+ const {value,facts}=await setup(),id=await start(value),original=IDBObjectStore.prototype.put;let allowed=true,sawPrepared=false;
+ const before=plain((await value.repository.read('sessions',id)).value);
+ IDBObjectStore.prototype.put=function(data,...args){const result=original.call(this,data,...args);if(this.name==='sessions'&&data.id===id&&data.value.steps[0].status==='prepared')result.addEventListener('success',()=>{sawPrepared=true;allowed=false;});return result;};
+ let result;try{result=await value.submit(id,1,9,0,()=>allowed);}finally{IDBObjectStore.prototype.put=original;}
+ assert.equal(sawPrepared,true);assert.equal(result.status,'blocked');assert.equal(result.reason,'practice-media-unavailable');
+ assert.deepEqual(plain((await value.repository.read('sessions',id)).value),before);assert.equal((await value.repository.list('commands')).length,0);
+ assert.equal(facts.attempts.size,0);assert.equal(facts.state.attemptWrites,0);value.close();
+});
+test('media failure after prepare keeps the frozen attempt and explicit retries can complete it once',async()=>{
+ const {value,facts}=await setup(),id=await start(value),commit=value.repository.commit.bind(value.repository);let allowed=true;
+ value.repository.commit=async(command,guard)=>{const result=await commit(command,guard);if(command.commandId.endsWith(':prepare')&&result.status==='committed')allowed=false;return result;};
+ facts.state.attemptMode='fail';assert.equal((await value.submit(id,2,41,0,()=>allowed)).status,'pending');
+ const saved=plain((await value.repository.read('sessions',id)).value.steps[0].pendingPayload);assert.equal(saved.choice,2);assert.equal(saved.seconds,41);assert.equal(allowed,false);
+ assert.equal((await value.submit(id,1,99,0,()=>false)).reason,'practice-answer-frozen');
+ facts.state.attemptMode='ok';assert.equal((await value.submit(id,2,99,0,()=>false)).status,'applied');
+ assert.equal((await value.submit(id,2,99,0,()=>false)).status,'replayed');assert.equal(facts.attempts.size,1);assert.deepEqual(facts.attempts.get(saved.id),saved);assert.equal(facts.state.attemptWrites,2);value.close();
 });
 test('IDB abort after legacy write keeps a pending answer; retry applies the same durable event',async()=>{
  const {value,facts}=await setup(),id=await start(value),original=IDBObjectStore.prototype.put;
@@ -126,6 +263,113 @@ test('identity change after prepare prevents any late legacy write or UI success
 test('a changed catalog preserves frozen queue metadata and blocks answering with different content',async()=>{
  const original=await setup(),id=await start(original.value),factory=original.factory,facts=original.facts;original.value.close();
  const updated=await setup({factory,facts,questions:questions.map(q=>q.id==='a'?{...q,prompt:'Changed prompt'}:q)});assert.equal((await session(updated.value,id)).integrityError,'catalog-mismatch');assert.equal((await updated.value.submit(id,0,1,0)).reason,'catalog-mismatch');assert.equal(facts.attempts.size,0);updated.value.close();
+});
+test('unavailable history keeps its original IDs and count while verified current questions can start',async()=>{
+ const original=await setup(),id=await start(original.value,[questions[0],questions[1]]);
+ await original.value.submit(id,0,12,0);
+ const row=await original.value.repository.read('sessions',id),before=[...original.facts.attempts.values()];
+ original.value.close();
+ const current=await setup({factory:original.factory,facts:original.facts,questions:[questions[1]]});
+ const history=await session(current.value,id);
+ assert.equal(history.integrityError,'catalog-mismatch');assert.deepEqual(plain(history.questionIds),['a','b']);
+ assert.equal(history.queue.length,0);assert.equal(history.steps.filter(s=>s.status==='applied').length,1);
+ assert.equal((await current.value.resume(id)).status,'blocked');
+ const newId=await start(current.value,[questions[1]]);
+ assert.notEqual(id,newId);assert.deepEqual(await current.value.repository.read('sessions',id),row);
+ assert.deepEqual([...current.facts.attempts.values()],before);current.value.close();
+ const restored=await setup({factory:original.factory,facts:original.facts});
+ assert.equal((await restored.value.resume(id)).status,'restored');assert.equal((await session(restored.value,id)).queue.length,2);
+ restored.value.close();
+});
+function restoreHistory(target,backup,catalog=questions){
+ return target.repository.restoreBackup(backup,{
+  validateWorkflow:input=>workflow.validatePracticeWorkflowBackup(input,catalog,target.scopeKey),
+  isCurrent:()=>true,
+ });
+}
+test('independent practice histories retain the local selection, original receipts and both resumable groups',async()=>{
+ const src=await setup(),dst=await setup({facts:src.facts});
+ const oldId=await start(src.value,[questions[0]]),localId=await start(dst.value,[questions[1]]);
+ await src.value.submit(oldId,0,19,0);await dst.value.submit(localId,1,8,0);
+ const incoming=await src.value.repository.exportBackup();
+ const pointer=await dst.value.repository.read('sessions','practice:active');
+ const facts=plain([...dst.facts.attempts.values()]);
+ assert.equal((await restoreHistory(dst.value,incoming)).status,'committed');
+ const saved=plain(await dst.value.repository.exportBackup());
+ workflow.validatePracticeWorkflowBackup(saved,questions,dst.value.scopeKey);
+ assert.deepEqual(await dst.value.repository.read('sessions','practice:active'),pointer);
+ for(const original of incoming.commands){
+  const imported=saved.commands.find(row=>row.command.commandId===original.command.commandId);
+  assert.deepEqual(imported,{...plain(original),provenance:'restored-unverified'});
+ }
+ assert.equal((await restoreHistory(dst.value,incoming)).status,'replayed');
+ assert.deepEqual(plain(await dst.value.repository.exportBackup()),saved);
+ for(const id of [localId,oldId])assert.equal((await dst.value.resume(id)).sessionId,id);
+ assert.equal((await dst.value.next(oldId,0)).status,'applied');
+ assert.deepEqual(await dst.value.repository.read('sessions','practice:active'),pointer);
+ assert.deepEqual(plain([...dst.facts.attempts.values()]),facts);
+ src.value.close();dst.value.close();
+});
+test('independent inputs reserving the same answer ID across different sessions reject the whole union',async()=>{
+ const dst=await setup(),id=await start(dst.value),original=plain(await dst.value.repository.exportBackup());
+ const reserved=(await session(dst.value,id)).steps[0].attemptId;
+ let calls=0;
+ const src=await setup({id:()=>++calls===2?reserved:crypto.randomUUID()});
+ const nextId=await start(src.value,[questions[1]],{requestId:crypto.randomUUID(),chainId:crypto.randomUUID()});
+ assert.equal((await session(src.value,nextId)).steps[0].attemptId,reserved);
+ const incoming=await src.value.repository.exportBackup();
+ workflow.validatePracticeWorkflowBackup(incoming,questions,dst.value.scopeKey);
+ assert.equal((await restoreHistory(dst.value,incoming)).status,'conflict');
+ assert.deepEqual(plain(await dst.value.repository.exportBackup()),original);
+ src.value.close();dst.value.close();
+});
+test('a merged unavailable edition stays read-only and a new current group requires the original facts',async()=>{
+ const src=await setup(),oldId=await start(src.value);await src.value.submit(oldId,0,11,0);
+ const incoming=await src.value.repository.exportBackup(),catalog=[questions[1]],dst=await setup({questions:catalog});
+ await start(dst.value,catalog);
+ assert.equal((await restoreHistory(dst.value,incoming,catalog)).status,'committed');
+ const historicalRow=await dst.value.repository.read('sessions',oldId);
+ assert.equal((await dst.value.resume(oldId)).status,'blocked');
+ assert.equal((await dst.value.start(catalog,{unitIds:['question:b'],mode:'new'})).reason,'reference-unverified');
+ for(const [id,fact] of src.facts.attempts)dst.facts.attempts.set(id,plain(fact));
+ await start(dst.value,catalog,{mode:'new'});
+ assert.deepEqual(await dst.value.repository.read('sessions',oldId),historicalRow);
+ assert.equal((await session(dst.value,oldId)).integrityError,'catalog-mismatch');
+ assert.equal(dst.facts.state.attemptWrites,0);src.value.close();dst.value.close();
+});
+test('revoking the owner after the first staged history write aborts the entire restore',async()=>{
+ const src=await setup(),dst=await setup();await start(src.value);await start(dst.value,[questions[1]]);
+ const file=await src.value.repository.exportBackup(),before=plain(await dst.value.repository.exportBackup());
+ let current=true;
+ const original=IDBObjectStore.prototype.add;
+ IDBObjectStore.prototype.add=function(...args){const request=original.apply(this,args);current=false;return request;};
+ try{
+  const result=await dst.value.repository.restoreBackup(file,{
+   validateWorkflow:snapshot=>workflow.validatePracticeWorkflowBackup(snapshot,questions,dst.value.scopeKey),
+   isCurrent:()=>current,
+  });
+  assert.equal(current,false);assert.equal(result.reason,'scope');
+ }finally{IDBObjectStore.prototype.add=original;}
+ assert.deepEqual(plain(await dst.value.repository.exportBackup()),before);src.value.close();dst.value.close();
+});
+test('missing-edition pending answers and missing saved references still block a new task',async()=>{
+ for(const state of ['pending','missing-fact','missing-command']){
+  const original=await setup(),id=await start(original.value);
+  if(state==='pending')original.facts.state.attemptMode='fail';
+  await original.value.submit(id,0,12,0);
+  const prior=(await original.value.repository.read('sessions',id)).value.steps[0];
+  if(state==='missing-fact')original.facts.attempts.delete(prior.attemptId);
+  if(state==='missing-command'){
+   const entry=await original.value.repository.read('commands',prior.commandId);
+   await original.value.repository.commit({commandId:'damaged-test-command',occurredAt:stamp,payload:{test:true},
+    expected:[{collection:'commands',id:entry.id,revision:entry.revision}],
+    writes:[{collection:'commands',id:entry.id,revision:entry.revision+1,value:{...entry.value,sessionId:'different'}}]});
+  }
+  original.value.close();
+  const other=await setup({factory:original.factory,facts:original.facts,questions:[questions[1]]});
+  assert.equal((await other.value.start([questions[1]],{unitIds:['question:b']})).status,'blocked',state);
+  assert.equal((await other.value.readProjection()).sessions.length,1);other.value.close();
+ }
 });
 test('quota or IDB unavailability yields blocked rather than ephemeral progress',async()=>{
  const value=await workflow.createPracticeWorkflow({scope,questions,timezone:'Asia/Shanghai',factory:{open(){throw Object.assign(Error('quota'),{name:'QuotaExceededError'});}},legacy:legacy().adapter});assert.equal((await value.start([questions[0]],{unitIds:['question:a']})).status,'blocked');value.close();

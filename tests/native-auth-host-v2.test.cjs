@@ -82,3 +82,33 @@ test('unexpected product-cookie rotation still quarantines even beside gateway c
  const h=hostRuntime({initialToken:token,dispatch:async()=>response(200,{user:A,capabilities:caps,session:{version:2,remainingMs:1000}},{'set-cookie':gatewayCookie+', '+productCookie})});
  try{assert.equal((await h.invoke({version:2,id:'rotated',action:'session'})).status,503);await h.settle();assert.ok(h.clears>0);assert.equal(h.saves,0);assert.equal(h.replies[0].body.user,undefined);}finally{h.dispose();}
 });
+
+test('closure confirmation needs a current native v2 owner; receipt cannot change the session',async()=>{
+ const input={caseId:'cab10100-1111-4111-8111-111111111111',challenge:'A'.repeat(43),expectedOwnerId:A.id};
+ const responses=[
+  response(200,{status:'identity-confirmed',caseId:input.caseId}),
+  response(403,{code:'confirmation-refused',secret:'not-public'}),
+  response(404,{}),
+  response(200,{status:'identity-confirmed',caseId:input.caseId,secret:'not-public'})
+ ];
+ const h=hostRuntime({initialToken:token,dispatch:async(url,options)=>{
+  if(url==='https://auth.test/api/auth/session')return response(200,{user:A,capabilities:caps,session:{version:2,remainingMs:3600000}});
+  assert.equal(url,'https://auth.test/api/auth/closure/confirm');assert.equal(options.method,'POST');
+  assert.equal(options.header.Origin,'https://auth.test');assert.equal(options.header.Cookie,'__Host-lantern-session='+token);
+  assert.deepEqual(JSON.parse(options.extraData),input);return responses.shift();
+ }});
+ try{
+  const invoke=(id,body=input)=>h.invoke({id,action:'closure-confirm',body});
+  assert.equal((await invoke('noProof')).status,401);assert.equal(h.requests.length,0);
+  await h.invoke({id:'proof',action:'session',version:2});
+  assert.equal((await invoke('wrong',{...input,expectedOwnerId:'usr_bbbbbbbb-2222-4222-8222-222222222222'})).status,403);
+  assert.equal(h.requests.length,1);
+  for(const [id,status] of [['confirmed',200],['refused',403],['closed',404],['malformed',503]]){
+   const reply=await invoke(id);assert.equal(reply.status,status);
+   if(status===200)assert.deepEqual({...reply.body},{status:'identity-confirmed',caseId:input.caseId});
+  }
+  assert.equal(h.saves,0);assert.equal(h.clears,0);
+  for(const candidate of [token,input.challenge,'not-public'])assert(!JSON.stringify(h.replies).includes(candidate));
+  h.advance(3600001);assert.equal((await invoke('expired')).status,401);assert.equal(h.requests.length,5);
+ }finally{h.dispose();}
+});

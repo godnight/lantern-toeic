@@ -1,4 +1,7 @@
 'use client';
+import {PUBLIC_COURSE_EDITION} from '@/lib/public-course-edition';
+import {HAS_DISCOVERY_CONTENT} from '@/lib/workspace-capabilities';
+import {registerNativeBack} from '@/lib/native-host';
 
 import {BookOpen,ChartNoAxesCombined,ChevronLeft,Headphones,Home,Library,Menu,Palette,RotateCcw,Search,Settings,X} from 'lucide-react';
 import {useEffect,useRef,useState,type CSSProperties,type ReactNode} from 'react';
@@ -10,7 +13,7 @@ export const WORKSPACE_NAV = [
  {id:'today',label:'今日',icon:Home},{id:'vocabulary',label:'单词',icon:BookOpen},
  {id:'train',label:'练习',icon:Headphones},{id:'review',label:'复习',icon:RotateCcw},
  {id:'progress',label:'进度',icon:ChartNoAxesCombined},{id:'resources',label:'发现',icon:Library},
-];
+].filter(item=>item.id!=='resources'||HAS_DISCOVERY_CONTENT);
 
 export type WorkspaceShellProps={
  nav:string;theme:Theme;reviewCount:number;
@@ -20,14 +23,14 @@ export type WorkspaceShellProps={
 };
 
 const TITLES:Record<string,string>={today:'今日学习',train:'练习',review:'复习',progress:'进度',resources:'发现',
- vocabulary:'单词',search:'查词',profile:'我的',themes:'选择主题',about:'关于微光',
+ vocabulary:'单词',search:'查词',profile:'我的',themes:'选择主题',about:'关于微光英语',
  settings:'学习偏好',account:'账号与安全',backups:'数据管理',art:'内容与来源'};
 const PERSONAL_PAGES=new Set(['profile','themes','about','account','settings','backups','art']);
 
 function Brand({onClick,mobile=false}:{onClick:()=>void;mobile?:boolean}){
  return <button type="button" className={mobile?'workspace-mobile-brand':'workspace-brand'}
-  onClick={onClick} aria-label="微光，返回今日">
-  <img src="/icons/login-approved.png" width="29" height="29" alt=""/><b>微光</b>
+  onClick={onClick} aria-label="微光英语，返回今日">
+  {(!PUBLIC_COURSE_EDITION||PUBLIC_COURSE_EDITION.hasLoginBrand)&&<img src="/icons/login-approved.png" width="29" height="29" alt=""/>}<b>微光英语</b>
  </button>;
 }
 
@@ -41,20 +44,28 @@ export function WorkspaceShell({nav,theme,reviewCount,onNavigate,onSearch,
  const [drawerOpen,setDrawerOpen]=useState(false);
  const [wide,setWide]=useState(false);
  const toggle=useRef<HTMLButtonElement>(null),drawer=useRef<HTMLElement>(null);
+ function closeDrawer(){
+  setDrawerOpen(false);
+  toggle.current?.focus({preventScroll:true});
+ }
+ useEffect(()=>{
+  if(!drawerOpen||wide||focused)return;
+  return registerNativeBack(()=>{closeDrawer();return true;},31);
+ },[drawerOpen,wide,focused]);
  useEffect(()=>{const m=window.matchMedia('(min-width: 700px)');const update=()=>setWide(m.matches);update();m.addEventListener('change',update);return()=>m.removeEventListener('change',update);},[]);
  useEffect(()=>{if(!drawerOpen||wide)return;const previous=document.body.style.overflow;document.body.style.overflow='hidden';return()=>{document.body.style.overflow=previous;};},[drawerOpen,wide]);
- useEffect(()=>{if(!drawerOpen||wide||focused)return;let frame=0;const focusDrawer=()=>{if(drawer.current?.contains(document.activeElement))return;const close=drawer.current?.querySelector<HTMLButtonElement>('.workspace-drawer-head button');close?.focus();if(close&&document.activeElement!==close)frame=requestAnimationFrame(focusDrawer);};frame=requestAnimationFrame(focusDrawer);return()=>cancelAnimationFrame(frame);},[drawerOpen,wide,focused]);
- useEffect(()=>{if(!drawerOpen||focused)return;const key=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();setDrawerOpen(false);toggle.current?.focus();return;}if(event.key!=='Tab'||wide||!drawer.current)return;const items=[...drawer.current.querySelectorAll<HTMLElement>('button:not([disabled]),a[href]')];if(!items.length)return;const first=items[0],last=items[items.length-1],active=document.activeElement;if(!drawer.current.contains(active)){event.preventDefault();(event.shiftKey?last:first).focus();}else if(event.shiftKey&&active===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&active===last){event.preventDefault();first.focus();}};document.addEventListener('keydown',key);return()=>document.removeEventListener('keydown',key);},[drawerOpen,wide,focused]);
+ useEffect(()=>{if(!drawerOpen||wide||focused)return;let frame=0;const focusDrawer=()=>{if(document.querySelector('[role="dialog"][data-state="open"]')||drawer.current?.contains(document.activeElement))return;const close=drawer.current?.querySelector<HTMLButtonElement>('.workspace-drawer-head button');close?.focus();if(close&&document.activeElement!==close)frame=requestAnimationFrame(focusDrawer);};frame=requestAnimationFrame(focusDrawer);return()=>cancelAnimationFrame(frame);},[drawerOpen,wide,focused]);
+ useEffect(()=>{if(!drawerOpen||focused)return;const key=(event:KeyboardEvent)=>{if(event.defaultPrevented||document.querySelector('[role="dialog"][data-state="open"]'))return;if(event.key==='Escape'){event.preventDefault();closeDrawer();return;}if(event.key!=='Tab'||wide||!drawer.current)return;const items=[...drawer.current.querySelectorAll<HTMLElement>('button:not([disabled]),a[href]')];if(!items.length)return;const first=items[0],last=items[items.length-1],active=document.activeElement;if(!drawer.current.contains(active)){event.preventDefault();(event.shiftKey?last:first).focus();}else if(event.shiftKey&&active===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&active===last){event.preventDefault();first.focus();}};document.addEventListener('keydown',key);return()=>document.removeEventListener('keydown',key);},[drawerOpen,wide,focused]);
  useEffect(()=>{if(focused)setDrawerOpen(false);},[focused]);
- const choose=(action:()=>void)=>{if(!wide){setDrawerOpen(false);toggle.current?.focus();}action();};
+ const choose=(action:()=>void)=>{if(!wide){closeDrawer();}action();};
  const backdrop=workspaceSceneBackdrop(theme,nav,discoveryFeedActive);
  const sceneStyle=backdrop?({'--page-scene':backdrop.background,'--page-scene-mobile':backdrop.mobileBackground} as CSSProperties):undefined;
  return <div className={`lantern-workspace v040-workspace-shell${focused?' workspace-focused':''}${subpage?' v040-workspace-subpage':''}${discoveryFeedActive?' workspace-discovery-feed':''}`} data-drawer-open={drawerOpen} data-v040-view={nav} data-scene-background={backdrop?.id} style={sceneStyle}>
   <a className="workspace-skip" href="#workspace-main">跳到学习内容</a>
 
-  {drawerOpen&&!wide&&!focused&&<div className="workspace-drawer-backdrop" aria-hidden="true" onClick={()=>{setDrawerOpen(false);toggle.current?.focus();}}/>}
+  {drawerOpen&&!wide&&!focused&&<div className="workspace-drawer-backdrop" aria-hidden="true" onClick={()=>{closeDrawer();}}/>}
   <aside id="workspace-drawer" ref={drawer} className="workspace-sidebar" aria-label="学习空间导航" aria-hidden={!drawerOpen||focused} inert={!drawerOpen||focused}>
-   <div className="workspace-drawer-head"><h2>导航</h2><button type="button" aria-label="收起导航" onClick={()=>{setDrawerOpen(false);toggle.current?.focus();}}><X size={20} aria-hidden="true"/></button></div>
+   <div className="workspace-drawer-head"><h2>导航</h2><button type="button" aria-label="收起导航" onClick={()=>{closeDrawer();}}><X size={20} aria-hidden="true"/></button></div>
    <nav aria-label="主导航">{WORKSPACE_NAV.map(item=><button type="button" key={item.id}
     aria-current={nav===item.id?'page':undefined} onClick={()=>choose(()=>onNavigate(item.id))}>
     <item.icon size={20} aria-hidden="true"/><span>{item.label}</span>

@@ -3,6 +3,7 @@ import {naturalAudioRegistry as originalNaturalAudioRegistry,NaturalAudioRegistr
 import {compiledNaturalAudioIdentity,compiledNaturalAudioRows,registerCompiledNaturalAudioAdmission} from './natural-audio-admission';
 import {compiledNaturalAudioCatalog,compiledNaturalAudioCatalogError,naturalAudioSelectorDigest,type NaturalAudioRouteTuple,type NaturalAudioPackDescriptor} from './natural-audio-catalog-index';
 import {NaturalAudioCacheBudget} from './natural-audio-cache-budget';
+import {NaturalAudioUnavailableError} from './natural-audio-failure';
 
 type Fetcher=(input:string,init?:RequestInit)=>Promise<Response>;
 type PrepareOptions=NaturalAudioSelector&{fetcher?:Fetcher;cacheStorage?:CacheStorage|null;signal?:AbortSignal;createObjectURL?:(blob:Blob)=>string;revokeObjectURL?:(url:string)=>void};
@@ -94,7 +95,7 @@ export class NaturalAudioCatalogRegistry{
       this.entries.set(descriptor.packId,created);created.loaded=this.load(created,fetcher);void created.loaded.catch(()=>{});return created;
     }
   }
-  private async fetchBytes(url:string,limit:number,fetcher:Fetcher,signal:AbortSignal|undefined,exact=true){return this.slots.run(signal,async()=>{checkSignal(signal);const response=await fetcher(url,{credentials:'same-origin',cache:'no-store',signal});return bounded(response,limit,signal,exact);});}
+  private async fetchBytes(url:string,limit:number,fetcher:Fetcher,signal:AbortSignal|undefined,exact=true){return this.slots.run(signal,async()=>{checkSignal(signal);try{const response=await fetcher(url,{credentials:'same-origin',cache:'no-store',signal});return await bounded(response,limit,signal,exact);}catch(error){checkSignal(signal);throw new NaturalAudioUnavailableError(error instanceof Error?error.message:'自然音频资源暂不可用。');}});}
   private async load(entry:Entry,fetcher:Fetcher){
     const p=entry.descriptor,signal=entry.controller.signal;
     try{
@@ -107,7 +108,7 @@ export class NaturalAudioCatalogRegistry{
       if(activated.status!=='ready')throw Error(activated.reason??'自然音频分包未通过校验。');
       for(const clip of manifest.clips)entry.clips.set(urlFor(p.packId,clip.sha256),clip.bytes);
       entry.loading=false;this.wake();
-    }catch(error){entry.unregister();entry.unregister=()=>{};entry.loading=false;entry.controller.abort();if(!entry.users)this.evict(entry);this.wake();throw error;}
+    }catch(error){const cancelledLoad=signal.aborted;entry.unregister();entry.unregister=()=>{};entry.loading=false;entry.controller.abort();if(!entry.users)this.evict(entry);this.wake();if(cancelledLoad)throw error;throw new NaturalAudioUnavailableError(error instanceof Error?error.message:'自然音频资源暂不可用。');}
   }
   private pairURLs(text:string,options:NaturalAudioSelector,resolved:CatalogAudioDescriptor):string[]{
     const row=this.route(text,options);if(row&&this.catalog){return[...new Set(Object.values(this.catalog.routes).flat().filter(other=>other[0]===row[0]&&other[6]===row[6]).map(other=>urlFor(this.catalog!.packs[other[0]].packId,other[3])))];}
@@ -128,7 +129,8 @@ export class NaturalAudioCatalogRegistry{
     try{
       if(route&&this.catalog!.packs[route[0]].packId!==compiledNaturalAudioIdentity().packId){entry=await this.acquire(this.catalog!.packs[route[0]],fetcher,signal);await awaitSignal(entry.loaded,signal);check();}
       const registry=entry?.registry??this.base,resolved=registry.resolve(text,{...options,...(route?{contextHash:route[5]}:{})});
-      if(!resolved||this.blockedResolution(resolved,options)||resolved.sourceId!==selected.sourceId)throw Error('自然音频角色、版本或准入发生变化。');
+      if(!resolved||this.blockedResolution(resolved,options)){check();throw new NaturalAudioUnavailableError('自然音频未能定位到本题的有效素材。');}
+      if(resolved.sourceId!==selected.sourceId){check();throw Error('自然音频角色、版本或准入发生变化。');}
       lease=await this.budget.pinURLs(this.pairURLs(text,options,resolved),{signal,kind:'playback'});check();
       const storage=this.budget.forRequest({signal,isCurrent:current,declaredBytes:resolved.clip.bytes});
       const boundedFetcher:Fetcher=(url,init)=>{if(url!==resolved.url)throw Error('自然音频资源定位不一致。');return this.fetchBytes(url,resolved.clip.bytes,fetcher,init?.signal??undefined).then(bytes=>new Response(new Uint8Array(bytes),{headers:{'Content-Type':'audio/mpeg','Content-Length':String(bytes.length)}}));};

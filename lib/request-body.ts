@@ -8,7 +8,7 @@ export class RequestBodyReadError extends Error {
 
 // Content-Length is not an authority: count delivered bytes before retaining or
 // parsing them. The upstream transport can still deliver one oversized chunk.
-export async function readBoundedRequestBody(request:Request,limit:number):Promise<ArrayBuffer>{
+export async function readBoundedRequestBody(request:Pick<Request,'body'>,limit:number):Promise<ArrayBuffer>{
  if(!Number.isSafeInteger(limit)||limit<0)throw new RangeError('Invalid body byte limit');
  if(!request.body)return new ArrayBuffer(0);
  let reader:ReadableStreamDefaultReader<Uint8Array>|undefined;

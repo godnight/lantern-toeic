@@ -1,5 +1,11 @@
-import {THEME_IDS,DATA_SCHEMA_VERSION,DEFAULT_PROFILE,migrateStudyData,mergeData,validQuestionMark,validResourceTask,type StudyData,type Profile} from './study-model';
+import {THEME_IDS,DATA_SCHEMA_VERSION,DEFAULT_PROFILE,migrateStudyData,mergeData,validQuestionMark,validResourceTask,validAttemptConfidence,type StudyData,type Profile,type Attempt} from './study-model';
 
+/** Stable queue order: upload provable first-attempt anchors before reviews.
+ * No anchor is invented; incomplete legacy facts remain pending for repair. */
+export function orderStudyOperations<T extends {type:string;data:unknown;firstAttemptId?:string}>(operations:readonly T[]):T[] {
+ const first=(op:T)=>op.type==='attempt'&&!!op.data&&typeof op.data==='object'&&!Array.isArray(op.data)&&typeof op.firstAttemptId==='string'&&(op.data as {id?:unknown}).id===op.firstAttemptId;
+ return [...operations.filter(first),...operations.filter(op=>!first(op))];
+}
 export const STUDY_SYNC_PROTOCOL='pages-v1' as const;
 export const STUDY_SYNC_PAGE_SIZE=100;
 export const STUDY_SYNC_MAX_PAGE_BYTES=256*1024;
@@ -71,7 +77,7 @@ function validChange(change:StudySyncChange):boolean {
  if(change.kind==='questionMark')return d.qid===change.id&&validQuestionMark(d);
  if(change.kind==='resourceTask')return d.id===change.id&&validResourceTask(d);
  if(d.id!==change.id||typeof d.createdAt!=='string'||!Number.isFinite(Date.parse(d.createdAt)))return false;
- if(change.kind==='attempt')return text(d.qid,100)&&Number.isInteger(d.choice)&&Number(d.choice)>=0&&Number(d.choice)<=3&&typeof d.correct==='boolean'&&integer(d.seconds)&&Number(d.seconds)<=7200&&(d.mode==='first'||d.mode==='review');
+ if(change.kind==='attempt')return text(d.qid,100)&&Number.isInteger(d.choice)&&Number(d.choice)>=0&&Number(d.choice)<=3&&typeof d.correct==='boolean'&&integer(d.seconds)&&Number(d.seconds)<=7200&&(d.mode==='first'||d.mode==='review')&&validAttemptConfidence(d as Attempt);
  if(change.kind==='checkin')return typeof d.date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d.date)&&Number.isInteger(d.minutes)&&Number(d.minutes)>=1&&Number(d.minutes)<=240&&['轻','刚好','重'].includes(String(d.load))&&typeof d.note==='string'&&d.note.length<=1000;
  return typeof d.promptId==='string'&&typeof d.title==='string'&&typeof d.mime==='string'&&typeof d.duration==='number'&&Number.isFinite(d.duration)&&d.duration>=0&&d.duration<=240;
 }
@@ -113,7 +119,7 @@ export function applyStudySyncPage(local:StudyData,page:StudySyncPage):StudyData
    const row=change.data as StudyData['attempts'][number],prior=attempts.get(row.id);
    // Correct and mode are assigned by the server. All client-authored wire
    // fields are immutable, including time and seconds; compare complete data.
-   if(prior&&JSON.stringify([prior.id,prior.qid,prior.choice,prior.createdAt,prior.seconds])!==JSON.stringify([row.id,row.qid,row.choice,row.createdAt,row.seconds]))throw new StudySyncError('同一答题标识的云端内容不同，请保留备份后检查',422);
+   if(prior&&JSON.stringify([prior.id,prior.qid,prior.choice,prior.createdAt,prior.seconds,prior.confidence,prior.contentHash])!==JSON.stringify([row.id,row.qid,row.choice,row.createdAt,row.seconds,row.confidence,row.contentHash]))throw new StudySyncError('同一答题标识的云端内容不同，请保留备份后检查',422);
    remote.attempts.push(row);
   }
   else if(change.kind==='checkin'){

@@ -35,7 +35,15 @@ export function stopLessonAudio(){
  if(typeof document!=='undefined')document.querySelectorAll('audio,video').forEach(media=>(media as HTMLMediaElement).pause());
 }
 
-export function createBundledPlayback(audio:HTMLAudioElement, changed:(playing:boolean)=>void, failed:()=>void, confirmed?:()=>void) {
+/** Only a confirmed media/format failure may block answering a practice item. */
+export type BundledPlaybackFailure={reason:string;category:'unavailable'|'other'};
+function playbackFailure(reason:string,cause?:unknown):BundledPlaybackFailure {
+  const detail=cause as {name?:unknown;code?:unknown}|null|undefined;
+  const unsupported=(reason==='play-rejected'||reason==='play-threw')&&detail?.name==='NotSupportedError';
+  const mediaUnavailable=reason==='media-error'&&[2,3,4].includes(typeof detail?.code==='number'?detail.code:0);
+  return {reason,category:unsupported||mediaUnavailable?'unavailable':'other'};
+}
+export function createBundledPlayback(audio:HTMLAudioElement, changed:(playing:boolean)=>void, failed:(failure:BundledPlaybackFailure)=>void, confirmed?:()=>void) {
   const player=++playbackSequence;
   let disposed=false,generation=0,baseline=0,hasBaseline=false,validated=false,requested:number|null=null;
   let cleanupRequest=()=>{},needsReload=false,preparing=false,preparedSource='';
@@ -55,7 +63,7 @@ export function createBundledPlayback(audio:HTMLAudioElement, changed:(playing:b
     return baseline;
   };
   const stopped=()=>{generation++;cleanupRequest();cleanupRequest=()=>{};validated=false;acceptedDuration=null;ensureDuration=()=>false;validTerminal=()=>false;preparing=false;if(active===playback)active=null;if(!disposed)changed(false);};
-  const error=(reason:string,cause?:unknown)=>{if(disposed)return;completed=false;completedDuration=null;diagnostic('rejected',reason,cause);stopped();audio.pause();failed();};
+  const error=(reason:string,cause?:unknown)=>{if(disposed)return;completed=false;completedDuration=null;diagnostic('rejected',reason,cause);stopped();audio.pause();failed(playbackFailure(reason,cause));};
   const paused=()=>{const token=generation;if(audio.paused&&active===playback&&!preparing){if(audio.ended){ended();return;}if(requested===null&&!ensureDuration()){if(token===generation)error('confirmed-position');return;}if(token!==generation)return;diagnostic('pause');sample();if(token===generation)stopped();}};
   const ended=()=>{const token=generation;if(audio.ended&&active===playback){if(requested!==null){pendingEnded();return;}if(!ensureDuration()){if(token===generation)error('confirmed-position');return;}if(token!==generation)return;const trustedEnd=validTerminal();if(token!==generation)return;diagnostic('ended');sample();if(token!==generation)return;if(trustedEnd&&validTerminal()){completed=true;completedDuration=acceptedDuration;}if(token===generation)stopped();}};
   const mediaError=()=>{if(active===playback)error('media-error',audio.error);};

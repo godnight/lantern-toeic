@@ -7,11 +7,14 @@ import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@
 import {registerNativeBack} from '@/lib/native-host';
 import privacy from '@/content/legal/privacy.json';
 import terms from '@/content/legal/terms.json';
+import {AppRegistration} from './app-registration';
 import './legal-pages.css';
 
 export type PublicInfoKind='privacy'|'terms'|'support';
 export const SUPPORT_EMAIL='zzl1414179@qq.com';
+// Preserve the URI subject accepted by the existing native external-link allowlist.
 export const SUPPORT_MAILTO=`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('微光托业问题反馈')}`;
+export const CLOSURE_MAILTO='mailto:'+SUPPORT_EMAIL+'?subject='+encodeURIComponent('微光账号注销申请');
 const TITLES:Record<PublicInfoKind,string>={privacy:'隐私政策',terms:'用户协议',support:'问题反馈'};
 const LINK_ICONS={privacy:ShieldCheck,terms:FileText,support:Mail};
 const isKind=(value:unknown):value is PublicInfoKind=>value==='privacy'||value==='terms'||value==='support';
@@ -92,7 +95,7 @@ function inline(text:string):ReactNode{
   return text.split(/(\*\*[^*]+\*\*)/g).map((value,index)=>value.startsWith('**')&&value.endsWith('**')?<strong key={index}>{value.slice(2,-2)}</strong>:value);
 }
 
-function SupportContent(){
+export function SupportMailActions({closure=false}:{closure?:boolean}){
   const input=useRef<HTMLInputElement|null>(null),alive=useRef(true);
   const [notice,setNotice]=useState(''),[copying,setCopying]=useState(false);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
@@ -107,12 +110,11 @@ function SupportContent(){
     }finally{if(alive.current)setCopying(false);}
   };
   return <>
-    <p>如遇使用问题、发现内容错误，或需要提出隐私与数据相关请求，请发送邮件至：</p>
     <label className="v041-support-email"><span className="sr-only">客服邮箱</span><input ref={input} aria-label="客服邮箱" readOnly value={SUPPORT_EMAIL} onFocus={event=>event.currentTarget.select()} spellCheck={false}/></label>
-    <p>可说明遇到问题的页面、操作步骤、App版本与设备系统。请勿发送密码、短信验证码或其他无关的私人资料。</p>
+    {!closure&&<p>可说明遇到问题的页面、操作步骤、App版本与设备系统。请勿发送密码、短信验证码或其他无关的私人资料。</p>}
     <div className="v041-support-actions">
       <button type="button" className="button secondary" onClick={()=>void copy()} disabled={copying}><Copy size={18}/>{copying?'正在复制…':'复制邮箱'}</button>
-      <a className="button primary" href={SUPPORT_MAILTO} onClick={()=>setNotice('将交由邮件应用打开草稿；如未打开，请复制邮箱后自行撰写。')}><Mail size={18}/>撰写邮件</a>
+      <a className="button primary" href={closure?CLOSURE_MAILTO:SUPPORT_MAILTO} onClick={()=>setNotice('将交由邮件应用打开草稿；如未打开，请复制邮箱后自行撰写。')}><Mail size={18}/>{closure?'打开注销申请邮件草稿':'撰写邮件'}</a>
     </div>
     {notice&&<p className="v041-support-notice" role="status">{notice}</p>}
     <p className="v041-support-note">邮件内容、发送和附件由你自行确认。</p>
@@ -126,11 +128,12 @@ export function PublicInfoPage({kind,onBack,embedded=false}:{kind:PublicInfoKind
   return <article className={`v041-public-info-page${embedded?' v041-public-info-page--embedded':''}`} data-public-info-kind={kind}>
     {!embedded&&<header className="v041-public-route-header"><button type="button" className="v041-public-info-back" onClick={back} aria-label="返回"><ArrowLeft size={20}/></button><h1>{TITLES[kind]}</h1></header>}
     <div className="v041-public-info-body">
-      {kind==='support'?<SupportContent/>:<>
+      {kind==='support'?<><p>如遇使用问题、发现内容错误，或需要提出隐私与数据相关请求，请发送邮件至：</p><SupportMailActions/></>:<>
         <h2 className="sr-only">{document.title}</h2>
         {document.blocks.map((block,index)=>block.type==='heading'?<h3 key={index}>{block.text}</h3>:<p key={index}>{inline(block.text)}</p>)}
       </>}
       <PublicInfoLinks compact/>
+      <AppRegistration/>
     </div>
   </article>;
 }

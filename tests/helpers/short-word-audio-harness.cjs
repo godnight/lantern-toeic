@@ -7,9 +7,9 @@ const root=process.env.LANTERN_REVIEW_ROOT||path.resolve(__dirname,'../..'),from
 const {createSourceLoader}=require(path.join(root,'tests/helpers/actual-source-loader.cjs'));
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function environment({regression,order='pause-first',reentry=false}={}){
- let now=0,confirmed=0,errors=0,player,reentered=false,timerId=0;const timers=new Map(),medias=[],diagnostics=[],completions=[],plays=[];
+ let now=0,confirmed=0,errors=0,player,reentered=false,timerId=0;const timers=new Map(),medias=[],diagnostics=[],completions=[],plays=[],failures=[];
  const source=fs.readFileSync(path.join(root,'lib/lesson-audio.ts'),'utf8'),ast=ts.createSourceFile('lesson-audio.ts',source,ts.ScriptTarget.Latest,true);
- const nodes=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='createBundledPlayback'||ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>ts.isIdentifier(d.name)&&['active','playbackSequence'].includes(d.name.text)));assert.equal(nodes.length,3);
+ const nodes=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&['playbackFailure','createBundledPlayback'].includes(n.name?.text)||ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>ts.isIdentifier(d.name)&&['active','playbackSequence'].includes(d.name.text)));assert.equal(nodes.length,4);
  let code=nodes.map(n=>n.getText(ast).replace(/\r\n/g,'\n')).join('\n\n')+'\nexports.createBundledPlayback=createBundledPlayback;';
  // Explicit test mutants reproduce the two obsolete predicates without private
  // historical source files. Normal cases execute unchanged actual source.
@@ -30,9 +30,9 @@ function environment({regression,order='pause-first',reentry=false}={}){
   pause(){const changed=!this.paused;this.paused=true;if(changed)this.emit('pause');}
   removeAttribute(name){if(name==='src'){this.src='';this.currentSrc='';}}remove(){}
  }
- player=wrapper.createExplicitBundledPlayback(()=>{const m=new Media();medias.push(m);return m;},value=>{if(!value){const complete=player.completed();completions.push(complete);if(reentry&&complete&&!reentered){reentered=true;player.stop();}}},()=>errors++,()=>confirmed++);
+ player=wrapper.createExplicitBundledPlayback(()=>{const m=new Media();medias.push(m);return m;},value=>{if(!value){const complete=player.completed();completions.push(complete);if(reentry&&complete&&!reentered){reentered=true;player.stop();}}},failure=>{errors++;failures.push(failure);},()=>confirmed++);
  async function prelude(options={}){const m=medias.at(-1),origin=now,at=(elapsed,fn)=>{now=origin+elapsed;fn?.();};m.duration=options.initialDuration??.975;m.readyState=1;m.emit('loadedmetadata');await tick();at(.3,()=>m.emit('waiting'));at((options.playingAt??6)-.3,()=>{m.readyState=4;m.emit('progress');});at((options.playingAt??6)-.1,()=>m.emit('canplay'));at(options.playingAt??6,()=>{m.emit('playing');m.resolvePlay?.();});await tick();return {m,origin,at};}
  async function trace(options={}){player.play(options.rate??1,options.target??0);const frame=await prelude(options),{m,at}=frame;const points=options.points??[[258.1,.68846],[523.6,.968399]];for(let i=0;i<points.length;i++){const[time,position]=points[i];at(time,()=>{m._time=position;m.emit('timeupdate');});if(i===0&&options.afterFirst)await options.afterFirst(frame);}at(options.endAt??592.6,()=>{m._time=options.endPosition??.975;m.paused=true;m.ended=options.trueEnded!==false;if(order==='pause-first'){m.emit('pause');m.emit('ended');}else{m.emit('ended');m.emit('pause');}});await tick();return frame;}
- return {player,medias,diagnostics,completions,plays,trace,prelude,get confirmed(){return confirmed;},get errors(){return errors;},dispose(){player.dispose();assert.equal(timers.size,0,'Disposal cancels every pending confirmation timer');}};
+ return {player,medias,diagnostics,completions,plays,failures,trace,prelude,get confirmed(){return confirmed;},get errors(){return errors;},dispose(){player.dispose();assert.equal(timers.size,0,'Disposal cancels every pending confirmation timer');}};
 }
 module.exports={environment};

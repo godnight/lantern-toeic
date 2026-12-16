@@ -1,15 +1,7 @@
 /**
- * Pure native-m2a-v1 projection candidate. NOT connected to an app, bridge,
- * localStorage or live network. The existing Web pages-v1 merge helper must
- * not be used for this protocol: a missing cloud profile must not reset local
- * settings, and native checkpoints are deliberately opaque and scoped.
- *
- * A future integration must commit data, download progress, upload acks and
- * the existing journal together under an owner-scoped cross-context lock and
- * a real account-lifecycle abort fence. A returned value alone is NOT a durable
- * or atomic commit; on uncertain/failed commit do not advance either progress.
- * That commit must compare an owner/session-scoped version against the version
- * read before projection, within the same transaction or equivalent fence.
+ * Native study protocol validation. The practice and check-in integrations
+ * persist records and owner-scoped cursor progress in their own projections.
+ * The generic projection helpers here are pure and do not perform I/O.
  */
 import {compareMutableRecords, DATA_SCHEMA_VERSION, validStudyDate, type StudyData, type Profile, type Attempt, type Checkin, type QuestionMark, type ResourceTask} from './study-model';
 import {canonicalStudyEvent} from './study-journal';
@@ -21,7 +13,7 @@ type WritableKind = Exclude<Kind,'profile'>;
 type Change = {kind:Kind;id:string;data:unknown};
 export type NativeStudyPage = {syncProtocol:typeof NATIVE_STUDY_PROTOCOL;schemaVersion:2;owner:string;hasProfile:boolean;profilePolicy:'preserve-local-when-absent';changes:Change[];nextCursor:string|null;checkpoint:string|null};
 export type NativeDownload = {checkpoint:string|null;continuation:string|null;pendingProfiles:Profile[]};
-export type NativePendingOperation = {id:string;owner:string;type:string;data:unknown};
+export type NativePendingOperation = {id:string;owner:string;type:string;data:unknown;firstAttemptId?:string;catalogVersion?:string};
 export type NativeUploadAck = {id:string;fingerprint:string};
 export type NativeProjection = {version:1;stateVersion:number;owner:string;data:StudyData;download:NativeDownload;pendingOperations:NativePendingOperation[];uploadAcks:NativeUploadAck[]};
 export type NativeStudyLease = {owner:string;signal:AbortSignal;isCurrent:()=>boolean};
@@ -78,6 +70,66 @@ export function parseNativeStudyPage(value:unknown,owner:string):NativeStudyPage
  return {syncProtocol:NATIVE_STUDY_PROTOCOL,schemaVersion:2,owner,hasProfile:value.hasProfile,profilePolicy:'preserve-local-when-absent',changes:copy(changes),nextCursor:value.nextCursor as string|null,checkpoint:value.checkpoint as string|null};
 }
 
+export const NATIVE_PRACTICE_PROTOCOL = 'native-practice-v2' as const;
+const practiceVersion = /^practice-v1:[a-f0-9]{64}$/;
+const practiceStamp = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+function canonicalPracticeTime(value:unknown):value is string {
+ return typeof value==='string'&&practiceStamp.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;
+}
+const attemptWireFields = ['id','qid','choice','createdAt','seconds','firstAttemptId','catalogVersion'] as const;
+function confidenceFields(data:Record<string,unknown>):string[] {
+ if(!Object.prototype.hasOwnProperty.call(data,'confidence')&&!Object.prototype.hasOwnProperty.call(data,'contentHash'))return [];
+ if((data.confidence!=='certain'&&data.confidence!=='uncertain')||typeof data.contentHash!=='string'||!/^[a-f0-9]{64}$/.test(data.contentHash))throw invalid();
+ return ['confidence','contentHash'];
+}
+export type VersionedPracticeAttempt = Attempt & {firstAttemptId:string;catalogVersion:string};
+type PracticeChange = {kind:'attempt';id:string;data:VersionedPracticeAttempt} | {kind:'checkin';id:string;data:Checkin};
+export type NativePracticePage = Omit<NativeStudyPage,'changes'|'syncProtocol'|'hasProfile'> & {
+ syncProtocol:typeof NATIVE_PRACTICE_PROTOCOL;hasProfile:false;changes:PracticeChange[];
+};
+
+export function parseVersionedPracticeAttempt(value:unknown):VersionedPracticeAttempt {
+ if(!isRecord(value)||!exact(value,[...attemptWireFields,'correct','mode',...confidenceFields(value)])||
+    typeof value.id!=='string'||!uuidPattern.test(value.id)||typeof value.firstAttemptId!=='string'||!uuidPattern.test(value.firstAttemptId)||
+    (value.mode==='first')!==(value.firstAttemptId===value.id)||typeof value.catalogVersion!=='string'||!practiceVersion.test(value.catalogVersion)||
+    typeof value.qid!=='string'||value.qid.length>100||!canonicalPracticeTime(value.createdAt))throw invalid();
+ canonicalStudyEvent('attempt',value);
+ return copy(value) as VersionedPracticeAttempt;
+}
+
+/** An attempt acknowledgement includes the server grade for the exact submitted fact. */
+export function parseNativePracticeReceipt(value:unknown,wire:NativePreparedUpload['wire'],owner:string):VersionedPracticeAttempt|undefined {
+ if(!ownerPattern.test(owner)||wire.owner!==owner||!isRecord(value)||value.ok!==true)throw invalid();
+ if(wire.type==='checkin'&&exact(value,['ok']))return;
+ if(wire.type!=='attempt'||!exact(value,['id','owner','ok','attempt'])||value.id!==wire.id||value.owner!==owner||
+    !exact(wire.data,[...attemptWireFields,...confidenceFields(wire.data)]))throw invalid();
+ const attempt=parseVersionedPracticeAttempt(value.attempt);
+ if(attemptWireFields.some(key=>wire.data[key]!==attempt[key])||wire.data.confidence!==attempt.confidence||wire.data.contentHash!==attempt.contentHash)throw invalid();
+ return attempt;
+}
+
+export function parseNativePracticePage(value:unknown,owner:string):NativePracticePage {
+ if(!isRecord(value)||value.syncProtocol!==NATIVE_PRACTICE_PROTOCOL||value.hasProfile!==false||
+    !Array.isArray(value.changes)||value.changes.length>STUDY_SYNC_PAGE_SIZE||
+    new TextEncoder().encode(JSON.stringify(value)).byteLength>STUDY_SYNC_MAX_PAGE_BYTES)throw invalid();
+ const changes:PracticeChange[]=[];
+ const baseChanges=value.changes.map(item=>{
+  if(!isRecord(item)||!exact(item,['kind','id','data'])||typeof item.id!=='string'||!uuidPattern.test(item.id))throw invalid();
+  if(item.kind==='attempt'){
+   const data=parseVersionedPracticeAttempt(item.data);
+   const {firstAttemptId,catalogVersion,confidence,contentHash,...base}=data;
+   changes.push({kind:'attempt',id:item.id,data});
+   return {...item,data:base};
+  }
+  if(item.kind!=='checkin'||!isRecord(item.data)||typeof item.data.createdAt!=='string'||!/^\d{4}-\d\d-\d\dT/.test(item.data.createdAt))throw invalid();
+  changes.push({kind:'checkin',id:item.id,data:copy(item.data) as Checkin});
+  return item;
+ });
+ // Apply the same envelope, cursor and study-model constraints as the native study page.
+ const page=parseNativeStudyPage({...value,syncProtocol:NATIVE_STUDY_PROTOCOL,changes:baseChanges},owner);
+ return {...page,syncProtocol:NATIVE_PRACTICE_PROTOCOL,hasProfile:false,changes};
+}
+
 function immutableWire(kind:'attempt'|'checkin',value:Attempt|Checkin):string {
  const v=JSON.parse(canonicalStudyEvent(kind,value)) as Record<string,unknown>;
  return JSON.stringify(kind==='attempt'?{id:v.id,qid:v.qid,choice:v.choice,createdAt:v.createdAt,seconds:v.seconds}:v);
@@ -121,17 +173,36 @@ export function projectNativeStudyPage(snapshot:NativeProjection,value:unknown,r
 }
 
 /** Construct only the four permitted operations. No transport is performed. */
-export async function prepareNativeUpload(operation:NativePendingOperation,lease:NativeStudyLease):Promise<NativePreparedUpload> {
+export function prepareNativeUpload(operation:NativePendingOperation,lease:NativeStudyLease):Promise<NativePreparedUpload> {
+ return prepareUpload(operation,lease,false);
+}
+
+export function prepareNativePracticeUpload(operation:NativePendingOperation,lease:NativeStudyLease):Promise<NativePreparedUpload> {
+ return prepareUpload(operation,lease,true);
+}
+
+async function prepareUpload(operation:NativePendingOperation,lease:NativeStudyLease,practice:boolean):Promise<NativePreparedUpload> {
  current(lease,operation?.owner);
  const before=JSON.stringify(operation),frozen=copy(operation);
  if(!uuidPattern.test(frozen.id)||!['attempt','checkin','questionMark','resourceTask'].includes(frozen.type)||!isRecord(frozen.data))throw invalid();
  const kind=frozen.type as WritableKind, data=frozen.data;
+ if(practice){
+  const keys=['id','owner','type','data'];
+  if(kind==='attempt')keys.push('catalogVersion','firstAttemptId');
+  if((kind!=='attempt'&&kind!=='checkin')||!exact(frozen,keys)||typeof data.id!=='string'||!uuidPattern.test(data.id)||
+     !canonicalPracticeTime(data.createdAt)||
+     (kind==='attempt'&&(typeof frozen.catalogVersion!=='string'||!practiceVersion.test(frozen.catalogVersion)||
+       typeof data.qid!=='string'||data.qid.length>100))||(kind==='checkin'&&!validStudyDate(data.date)))throw invalid();
+ }
+ if(frozen.firstAttemptId!==undefined&&(kind!=='attempt'||typeof frozen.firstAttemptId!=='string'||!uuidPattern.test(frozen.firstAttemptId)))throw invalid();
  // Existing validators verify authored event fields, including their shape.
  // Server owns the attempt's correct/mode; they are omitted from wire data.
  let wireData:Record<string,unknown>;
  if(kind==='attempt'){
-  if(!exact(data,fields.attempt))throw invalid();immutableWire('attempt',data as Attempt);
-  const {id,qid,choice,createdAt,seconds}=data;wireData={id,qid,choice,createdAt,seconds};
+  if(!exact(data,practice?[...fields.attempt,...confidenceFields(data)]:fields.attempt))throw invalid();immutableWire('attempt',data as Attempt);
+  const {id,qid,choice,createdAt,seconds}=data;
+  if(frozen.firstAttemptId!==undefined&&((data.mode==='first')!==(frozen.firstAttemptId===id)))throw invalid();
+  wireData={id,qid,choice,createdAt,seconds,...(frozen.firstAttemptId?{firstAttemptId:frozen.firstAttemptId}:{}),...(practice?{catalogVersion:frozen.catalogVersion}:{}),...(practice&&data.confidence!==undefined?{confidence:data.confidence,contentHash:data.contentHash}:{})};
  }else if(kind==='checkin'){
   if(!exact(data,fields.checkin))throw invalid();immutableWire('checkin',data as Checkin);wireData=data;
  }else{

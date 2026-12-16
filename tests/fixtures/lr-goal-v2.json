@@ -1,0 +1,1829 @@
+{
+  "note": "All users, score reports, questions and clearances are synthetic test fixtures, never real ETS scores, cleared public media or production calibration.",
+  "goal": {
+    "target": 600,
+    "startDate": "2026-11-26",
+    "examDate": "2027-02-18",
+    "slots": [
+      {
+        "id": "s1",
+        "weekday": 1,
+        "minutes": 30
+      },
+      {
+        "id": "s2",
+        "weekday": 2,
+        "minutes": 30
+      },
+      {
+        "id": "s3",
+        "weekday": 3,
+        "minutes": 30
+      },
+      {
+        "id": "s4",
+        "weekday": 4,
+        "minutes": 30
+      },
+      {
+        "id": "s5",
+        "weekday": 5,
+        "minutes": 30
+      }
+    ]
+  },
+  "cases": {
+    "near": {
+      "today": "2026-11-26",
+      "units": [
+        {
+          "id": "synthetic-unit-00",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q0-0",
+            "synthetic-q0-1",
+            "synthetic-q0-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-01",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q1-0",
+            "synthetic-q1-1",
+            "synthetic-q1-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-02",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q2-0",
+            "synthetic-q2-1",
+            "synthetic-q2-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-03",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q3-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-04",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q4-0",
+            "synthetic-q4-1",
+            "synthetic-q4-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-05",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q5-0",
+            "synthetic-q5-1",
+            "synthetic-q5-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-06",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q6-0",
+            "synthetic-q6-1",
+            "synthetic-q6-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-07",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q7-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-08",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q8-0",
+            "synthetic-q8-1",
+            "synthetic-q8-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-09",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q9-0",
+            "synthetic-q9-1",
+            "synthetic-q9-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-10",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q10-0",
+            "synthetic-q10-1",
+            "synthetic-q10-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-11",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q11-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-12",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q12-0",
+            "synthetic-q12-1",
+            "synthetic-q12-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-13",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q13-0",
+            "synthetic-q13-1",
+            "synthetic-q13-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-14",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q14-0",
+            "synthetic-q14-1",
+            "synthetic-q14-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-15",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q15-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-16",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q16-0",
+            "synthetic-q16-1",
+            "synthetic-q16-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-17",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q17-0",
+            "synthetic-q17-1",
+            "synthetic-q17-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-18",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q18-0",
+            "synthetic-q18-1",
+            "synthetic-q18-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-19",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q19-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-20",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q20-0",
+            "synthetic-q20-1",
+            "synthetic-q20-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-21",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q21-0",
+            "synthetic-q21-1",
+            "synthetic-q21-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-22",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q22-0",
+            "synthetic-q22-1",
+            "synthetic-q22-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-23",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q23-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-24",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q24-0",
+            "synthetic-q24-1",
+            "synthetic-q24-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-25",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q25-0",
+            "synthetic-q25-1",
+            "synthetic-q25-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-26",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q26-0",
+            "synthetic-q26-1",
+            "synthetic-q26-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-27",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q27-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-28",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q28-0",
+            "synthetic-q28-1",
+            "synthetic-q28-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-29",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q29-0",
+            "synthetic-q29-1",
+            "synthetic-q29-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-30",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q30-0",
+            "synthetic-q30-1",
+            "synthetic-q30-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-31",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q31-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-32",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q32-0",
+            "synthetic-q32-1",
+            "synthetic-q32-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-33",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q33-0",
+            "synthetic-q33-1",
+            "synthetic-q33-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-34",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q34-0",
+            "synthetic-q34-1",
+            "synthetic-q34-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-35",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q35-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-36",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q36-0",
+            "synthetic-q36-1",
+            "synthetic-q36-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-37",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q37-0",
+            "synthetic-q37-1",
+            "synthetic-q37-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-38",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q38-0",
+            "synthetic-q38-1",
+            "synthetic-q38-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-39",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q39-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        }
+      ],
+      "evidence": [
+        {
+          "id": "near",
+          "assessedOn": "2026-11-20",
+          "kind": "official-report",
+          "reference": "synthetic-reviewed-report-near",
+          "verification": "verified",
+          "listening": 310,
+          "reading": 270
+        }
+      ]
+    },
+    "large": {
+      "today": "2026-11-26",
+      "units": [
+        {
+          "id": "synthetic-unit-00",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q0-0",
+            "synthetic-q0-1",
+            "synthetic-q0-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-01",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q1-0",
+            "synthetic-q1-1",
+            "synthetic-q1-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-02",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q2-0",
+            "synthetic-q2-1",
+            "synthetic-q2-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-03",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q3-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-04",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q4-0",
+            "synthetic-q4-1",
+            "synthetic-q4-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-05",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q5-0",
+            "synthetic-q5-1",
+            "synthetic-q5-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-06",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q6-0",
+            "synthetic-q6-1",
+            "synthetic-q6-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-07",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q7-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-08",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q8-0",
+            "synthetic-q8-1",
+            "synthetic-q8-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-09",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q9-0",
+            "synthetic-q9-1",
+            "synthetic-q9-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-10",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q10-0",
+            "synthetic-q10-1",
+            "synthetic-q10-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-11",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q11-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-12",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q12-0",
+            "synthetic-q12-1",
+            "synthetic-q12-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-13",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q13-0",
+            "synthetic-q13-1",
+            "synthetic-q13-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-14",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q14-0",
+            "synthetic-q14-1",
+            "synthetic-q14-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-15",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q15-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-16",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q16-0",
+            "synthetic-q16-1",
+            "synthetic-q16-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-17",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q17-0",
+            "synthetic-q17-1",
+            "synthetic-q17-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-18",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q18-0",
+            "synthetic-q18-1",
+            "synthetic-q18-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-19",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q19-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-20",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q20-0",
+            "synthetic-q20-1",
+            "synthetic-q20-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-21",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q21-0",
+            "synthetic-q21-1",
+            "synthetic-q21-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-22",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q22-0",
+            "synthetic-q22-1",
+            "synthetic-q22-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-23",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q23-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-24",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q24-0",
+            "synthetic-q24-1",
+            "synthetic-q24-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-25",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q25-0",
+            "synthetic-q25-1",
+            "synthetic-q25-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-26",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q26-0",
+            "synthetic-q26-1",
+            "synthetic-q26-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-27",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q27-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-28",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q28-0",
+            "synthetic-q28-1",
+            "synthetic-q28-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-29",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q29-0",
+            "synthetic-q29-1",
+            "synthetic-q29-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-30",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q30-0",
+            "synthetic-q30-1",
+            "synthetic-q30-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-31",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q31-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-32",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q32-0",
+            "synthetic-q32-1",
+            "synthetic-q32-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-33",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q33-0",
+            "synthetic-q33-1",
+            "synthetic-q33-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-34",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q34-0",
+            "synthetic-q34-1",
+            "synthetic-q34-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-35",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q35-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-36",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q36-0",
+            "synthetic-q36-1",
+            "synthetic-q36-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-37",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q37-0",
+            "synthetic-q37-1",
+            "synthetic-q37-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-38",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q38-0",
+            "synthetic-q38-1",
+            "synthetic-q38-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-39",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q39-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        }
+      ],
+      "evidence": [
+        {
+          "id": "large",
+          "assessedOn": "2026-11-20",
+          "kind": "official-report",
+          "reference": "synthetic-reviewed-report-large",
+          "verification": "verified",
+          "listening": 225,
+          "reading": 175
+        }
+      ],
+      "diagnostics": [
+        {
+          "id": "reading-pace",
+          "assessedOn": "2026-11-25",
+          "part": 7,
+          "skill": "pace",
+          "total": 20,
+          "correct": 7,
+          "unanswered": 5,
+          "seconds": 1800,
+          "firstAttempt": true,
+          "assisted": false
+        }
+      ]
+    },
+    "unknown": {
+      "today": "2026-11-26",
+      "units": [
+        {
+          "id": "synthetic-unit-00",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q0-0",
+            "synthetic-q0-1",
+            "synthetic-q0-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-01",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q1-0",
+            "synthetic-q1-1",
+            "synthetic-q1-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-02",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q2-0",
+            "synthetic-q2-1",
+            "synthetic-q2-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-03",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q3-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-04",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q4-0",
+            "synthetic-q4-1",
+            "synthetic-q4-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-05",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q5-0",
+            "synthetic-q5-1",
+            "synthetic-q5-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-06",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q6-0",
+            "synthetic-q6-1",
+            "synthetic-q6-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-07",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q7-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-08",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q8-0",
+            "synthetic-q8-1",
+            "synthetic-q8-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-09",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q9-0",
+            "synthetic-q9-1",
+            "synthetic-q9-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-10",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q10-0",
+            "synthetic-q10-1",
+            "synthetic-q10-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-11",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q11-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-12",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q12-0",
+            "synthetic-q12-1",
+            "synthetic-q12-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-13",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q13-0",
+            "synthetic-q13-1",
+            "synthetic-q13-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-14",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q14-0",
+            "synthetic-q14-1",
+            "synthetic-q14-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-15",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q15-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-16",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q16-0",
+            "synthetic-q16-1",
+            "synthetic-q16-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-17",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q17-0",
+            "synthetic-q17-1",
+            "synthetic-q17-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-18",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q18-0",
+            "synthetic-q18-1",
+            "synthetic-q18-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-19",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q19-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-20",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q20-0",
+            "synthetic-q20-1",
+            "synthetic-q20-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-21",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q21-0",
+            "synthetic-q21-1",
+            "synthetic-q21-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-22",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q22-0",
+            "synthetic-q22-1",
+            "synthetic-q22-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-23",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q23-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-24",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q24-0",
+            "synthetic-q24-1",
+            "synthetic-q24-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-25",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q25-0",
+            "synthetic-q25-1",
+            "synthetic-q25-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-26",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q26-0",
+            "synthetic-q26-1",
+            "synthetic-q26-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-27",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q27-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-28",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q28-0",
+            "synthetic-q28-1",
+            "synthetic-q28-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-29",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q29-0",
+            "synthetic-q29-1",
+            "synthetic-q29-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-30",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q30-0",
+            "synthetic-q30-1",
+            "synthetic-q30-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-31",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q31-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-32",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q32-0",
+            "synthetic-q32-1",
+            "synthetic-q32-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-33",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q33-0",
+            "synthetic-q33-1",
+            "synthetic-q33-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-34",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q34-0",
+            "synthetic-q34-1",
+            "synthetic-q34-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-35",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q35-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-36",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q36-0",
+            "synthetic-q36-1",
+            "synthetic-q36-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-37",
+          "part": 7,
+          "questionIds": [
+            "synthetic-q37-0",
+            "synthetic-q37-1",
+            "synthetic-q37-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-38",
+          "part": 3,
+          "questionIds": [
+            "synthetic-q38-0",
+            "synthetic-q38-1",
+            "synthetic-q38-2"
+          ],
+          "minutes": 6,
+          "skills": [
+            "details"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        },
+        {
+          "id": "synthetic-unit-39",
+          "part": 5,
+          "questionIds": [
+            "synthetic-q39-0"
+          ],
+          "minutes": 2,
+          "skills": [
+            "pace"
+          ],
+          "clearance": "approved",
+          "rightsRef": "synthetic-original-test-only"
+        }
+      ],
+      "evidence": []
+    }
+  }
+}

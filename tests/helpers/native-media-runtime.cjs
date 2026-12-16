@@ -31,7 +31,7 @@ function nativeMediaRuntime(options={}){
  const ets='harmony/entry/src/main/ets/media/';
  const {VerifiedOwnerLease}=load(ets+'VerifiedOwnerLease.ets'),lease=new VerifiedOwnerLease(()=>now);
  lease.publishVerifiedV2('usr_aaaaaaaa-1111-4111-8111-111111111111',now,3600000,lease.version());
- const {SpeakingMediaHost}=load(ets+'SpeakingMediaHost.ets'),host=new SpeakingMediaHost(controller,()=>({cacheDir:'/synthetic-native-cache',applicationInfo:{accessTokenId:1}}),()=>active,lease);host.attach();
+ const {SpeakingMediaHost}=load(ets+'SpeakingMediaHost.ets'),host=new SpeakingMediaHost(controller,()=>({cacheDir:'/synthetic-native-cache',applicationInfo:{accessTokenId:1}}),()=>active,lease,options.beforeCapture);host.attach();
  return {root,load,window,clock,host,lease,controller,requests,replies,recorders,files,fds,payload,digest,registrations,options,routing,
   setFrame(value){frame=value;},setUrl(value){url=value;},releaseFrames(){held.splice(0).forEach(fn=>fn());},get heldFrames(){return held.length;},invalidate(){active=false;host.invalidate();},dispose(){active=false;host.dispose();lease.revoke();timers.clear();},tick,until};
 }

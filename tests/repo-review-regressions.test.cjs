@@ -32,6 +32,7 @@ function environment({reverse = false} = {}) {
   let remote, latest, renderer, workspaceKey;
   const same = (a, b) => a && b && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
   const react = {
+    ...require('./helpers/default-context-hooks.cjs').defaultContextHooks(root), useMemo: create => create(),
     useState(initial) {const i = cursor++; if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial; const stateSlots=slots; return [slots[i], value => stateSlots[i] = typeof value === 'function' ? value(stateSlots[i]) : value];},
     useRef(initial) {const i = cursor++; if (!(i in slots)) slots[i] = {current: initial}; return slots[i];},
     useCallback(fn, deps) {const i = cursor++; if (!slots[i] || !same(slots[i].deps, deps)) slots[i] = {value: fn, deps}; return slots[i].value;},
@@ -505,7 +506,7 @@ test('about shows the actual native build version and preserves the web release 
     h.setRenderer(()=>App({owner:'alice',nativeMode}));
     const render=()=>h.render();
     render();navigateApp(render,'profile');
-    const about=nodes(render(),n=>n.type==='button'&&textOf(n)==='关于微光')[0];
+    const about=nodes(render(),n=>n.type==='button'&&textOf(n)==='关于微光英语')[0];
     assert.ok(about,'Find the real about page entry');about.props.onClick();
     const facts=nodes(render(),n=>n.type==='dl'&&n.props.className==='v040-about-facts')[0];
     assert.ok(facts,'Render the real about page');
@@ -525,33 +526,39 @@ test('about shows the actual native build version and preserves the web release 
   }
 });
 
-test('M1 access guidance keeps Web and native learning local', async () => {
-  const createApp = h => createStudyApp(h);
-  const openInstall = (h, StudyApp, owner, nativeMode) => {
-    h.setRenderer(() => StudyApp({owner, nativeMode}));
+test('device guidance describes the active account storage scope', () => {
+  const openInstall = ({nativeMode, practiceTransfer}) => {
+    const h=environment(), App=createStudyApp(h);
+    h.setRenderer(()=>App({owner:'alice',nativeMode,practiceTransfer}));
     h.render();
-    let tree = h.render();
-    navigateApp(()=>h.render(),'profile');tree=h.render();
-    nodes(tree,n=>n.type==='button'&&textOf(n)==='关于微光')[0].props.onClick();tree=h.render();
-    const button=nodes(tree,n=>n.type==='button'&&textOf(n)==='设备与离线使用')[0];
-    assert.ok(button,'Find the actual device-installation control');button.props.onClick();
-    tree = h.render();
-    return nodes(tree, n => n.type === 'Dialog' && n.props.open && textOf(n).includes(nativeMode ? '鸿蒙本机学习' : '鸿蒙桌面'))[0];
+    const render=()=>h.render();
+    navigateApp(render,'profile');
+    nodes(render(),n=>n.type==='button'&&textOf(n)==='关于微光英语')[0].props.onClick();
+    nodes(render(),n=>n.type==='button'&&textOf(n)==='设备与离线使用')[0].props.onClick();
+    const dialog=nodes(render(),n=>n.type==='Dialog'&&n.props.open)[0];
+    assert.ok(dialog);
+    h.cleanup();
+    return dialog;
   };
-
-  const web = environment();
-  const webDialog = openInstall(web, createApp(web), 'alice', false);
-  assert.match(textOf(webDialog), /HarmonyOS \/ 鸿蒙/);
-  assert.doesNotMatch(textOf(webDialog), /Android|iPhone/);
-  assert.match(textOf(webDialog), /当前账号使用本机数据/);assert.doesNotMatch(textOf(webDialog),/ChatGPT 账号/);
-  assert.match(textOf(webDialog), /不自动上传/);assert.match(textOf(webDialog),/暂未启用跨设备同步/);
-
-  const native = environment();
-  const nativeDialog = openInstall(native, createApp(native), null, true);
-  assert.match(textOf(nativeDialog), /本机模式/);
-  const onlineLink = nodes(nativeDialog, n => n.type === 'a' && textOf(n).includes('打开网页版'))[0];
-  assert.equal(onlineLink.props.href, 'https://lantern-toeic-godnight.zhuangzeliang.chatgpt.site');
-  assert.equal(onlineLink.props.rel, 'noopener noreferrer');
+  const webDialog=openInstall({nativeMode:false});
+  assert.match(textOf(webDialog),/HarmonyOS \/ 鸿蒙/);
+  assert.match(textOf(webDialog),/换机前请导出备份/);
+  const nativeDialog=openInstall({nativeMode:true});
+  assert.match(textOf(nativeDialog),/本版学习记录保存在此设备/);
+  const onlineLink=nodes(nativeDialog,n=>n.type==='a'&&textOf(n).includes('打开网页版'))[0];
+  assert.equal(onlineLink.props.href,'https://lantern-toeic-godnight.zhuangzeliang.chatgpt.site');
+  assert.equal(onlineLink.props.rel,'noopener noreferrer');
+  for(const [practiceTransfer,nativeMode,expected] of [
+    ['practice',true,'补传普通练习的作答和打卡'],
+    ['checkins',true,'补传打卡记录'],
+    ['practiceWithWords',true,'打卡，以及普通词卡的评级和改判'],
+    ['readWithWords',false,'在这里新增的作答和打卡保存在本机。普通词卡的评级和改判会在联网核对同一账号后补传'],
+    ['read',false,'在这里新增的记录保存在本机'],
+  ]){
+    const message=textOf(openInstall({nativeMode,practiceTransfer}));
+    assert.ok(message.includes(expected));
+    assert.doesNotMatch(message,/本版学习记录保存在此设备/);
+  }
 });
 
 test('active native maintenance is Harmony-only and phone auth remains fail-closed', () => {

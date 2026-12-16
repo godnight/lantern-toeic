@@ -1,0 +1,14 @@
+.ai-origin-label { display: inline-block; flex: none; max-width: 100%; padding: 1px 5px; border: 1px solid var(--ui-divider, #afbdb3); border-radius: 5px; color: var(--ui-text-secondary, #3f5548); background: var(--ui-surface, #f6f8f5); font-size: 11px; font-weight: 400; line-height: 1.35; white-space: nowrap; }
+.ai-image-surface { position: relative; display: block; max-width: 100%; }
+.ai-image-label { position: absolute; display: block; padding: .12em .3em; border-radius: .2em; color: #fff; background: #111d; font-weight: 600; line-height: 1.2; white-space: nowrap; pointer-events: none; }
+.v045-stable-word-card { position: relative; }
+.v045-stable-word-card > .ai-word-corner { position: absolute; inset-block-start: -1px; inset-inline-end: 20px; padding-block: 0; line-height: 1.1; }
+.question-head .ai-origin-label { margin-inline-start: auto; }
+.question-head:has(.ai-origin-label) { gap: 6px; flex-wrap: wrap; }
+.mock-package-heading:has(.ai-origin-label) { flex-wrap: wrap; gap: 6px; }
+.mock-question .ai-origin-label { float: right; margin-inline-start: 8px; }
+.mock-running-media > .ai-origin-label { align-self: start; }
+
+.vocab-detail,.word-flashcard { position: relative; }
+.word-flashcard > .ai-word-library { position: absolute; top: 0; right: 20px; padding-block: 0; line-height: 1.1; }
+.vocab-detail > .ai-word-library { position: absolute; top: 4px; right: 16px; max-width: calc(100% - 130px); white-space: normal; }

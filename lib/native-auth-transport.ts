@@ -1,32 +1,37 @@
 import {parseProductIdentity,type ProductCredentials} from './product-identity';
-import {monotonicNow,readSessionProof} from './session-proof';
+import {monotonicNow,readSessionProof,validSessionBudget} from './session-proof';
 import {normalizeMainlandPhone,parsePhonePublicReply,validPhoneVerification,type PhoneVerification,type PhonePurpose,type PhoneClientTransport} from './phone-auth-client';
 
-export type NativeAuthAction='session'|'register'|'login'|'logout'|'phone-status'|'phone-challenge'|'phone-bind'|'phone-login'|'providers'|'huawei-login'|'huawei-bind';
+import {validClosureConfirmation,type ClosureConfirmation} from './account-closure-client';
+
+export type NativeAuthAction='closure-confirm'|'session'|'local-session'|'register'|'login'|'logout'|'phone-status'|'phone-challenge'|'phone-bind'|'phone-login'|'providers'|'huawei-login'|'huawei-bind';
 export type NativeAuthProviders=Readonly<{huaweiLogin:boolean;huaweiBinding:boolean}>;
 export const CLOSED_NATIVE_PROVIDERS:NativeAuthProviders=Object.freeze({huaweiLogin:false,huaweiBinding:false});
 export function parseNativeProviders(value:unknown):NativeAuthProviders|null {
   if(!object(value)||Object.keys(value).sort().join(',')!=='huaweiBinding,huaweiLogin'||typeof value.huaweiLogin!=='boolean'||typeof value.huaweiBinding!=='boolean')return null;
   return {huaweiLogin:value.huaweiLogin,huaweiBinding:value.huaweiBinding};
 }
-export type NativeAuthBody=ProductCredentials|PhoneVerification|{purpose:PhonePurpose;phone:string};
+export type NativeAuthBody=ClosureConfirmation|ProductCredentials|PhoneVerification|{purpose:PhonePurpose;phone:string};
 export type NativeAuthReply={status:number;body:Record<string,unknown>;version?:2};
 export type NativeAuthFailureCode='timeout'|'superseded'|'disposed'|'mutation-busy'|'protocol'|'bridge-failed';
 export class NativeAuthFailure extends Error {
   constructor(readonly code:NativeAuthFailureCode){super('Native authentication '+code);this.name='NativeAuthFailure';}
 }
+export type NativeIdentityAction='register'|'login'|'logout'|'phone-bind'|'phone-login'|'huawei-bind'|'huawei-login';
+export type IdentityAdmission='reserved'|'waiting'|'unconfirmed';
+type HostBridge={isLocalActive?:(serialized:string)=>unknown;request:(serialized:string)=>unknown;reserveIdentity?:(id:string,action:string)=>unknown};
 export type NativeAuthWindow={location:{origin:string};top?:unknown;self?:unknown;
-  LanternAuthHost?:{request:(serialized:string)=>unknown};__lanternAuthReceive?:(payload:unknown)=>void;
+  LanternAuthHost?:HostBridge;__lanternAuthReceive?:(payload:unknown)=>void;
   crypto:{randomUUID:()=>string}};
 export type NativeAuthClock={set:(callback:()=>void,ms:number)=>unknown;clear:(timer:unknown)=>void;now?:()=>number};
 export type NativeAuthTransport={request:(action:NativeAuthAction,body?:NativeAuthBody,signal?:AbortSignal,version?:2)=>Promise<NativeAuthReply>;
-  cancelAll:()=>void;dispose:()=>void};
+  isLocalActive?:(owner:string,generation:number)=>boolean;reserveIdentity?:(action:NativeIdentityAction)=>IdentityAdmission;supportsPhoneAdmission?:()=>boolean;cancelAll:()=>void;dispose:()=>void};
 const TRUSTED_ORIGIN='https://lantern.local',DEADLINE_MS=15000,HUAWEI_DEADLINE_MS=230000;
 const object=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value);
 const unavailable=(action:NativeAuthAction):NativeAuthReply=>({status:503,body:{code:'native-auth-unavailable',
   capabilities:action.startsWith('phone-')?{phoneLogin:false,phoneBinding:false}:{passwordLogin:false,phoneLogin:false,passwordRecovery:false,cloudSync:false}}});
 const defaultClock:NativeAuthClock={set:(fn,ms)=>setTimeout(fn,ms),clear:timer=>clearTimeout(timer as ReturnType<typeof setTimeout>)};
-type Pending={action:NativeAuthAction;version?:2;startedAt:number;resolve:(reply:NativeAuthReply)=>void;reject:(error:NativeAuthFailure)=>void;
+type Pending={action:NativeAuthAction;version?:2;retried?:boolean;startedAt:number;resolve:(reply:NativeAuthReply)=>void;reject:(error:NativeAuthFailure)=>void;
   timer:unknown;removeAbort:()=>void};
 
 function publicBody(value:unknown,proof=false):Record<string,unknown> {
@@ -45,11 +50,22 @@ function publicBody(value:unknown,proof=false):Record<string,unknown> {
   return body;
 }
 
+function localBody(value:unknown,elapsed:number):Record<string,unknown> {
+  if(!object(value)||Object.keys(value).sort().join(',')!=='local,user'||!object(value.local)||
+    Object.keys(value.local).sort().join(',')!=='generation,scope,validForMs'||value.local.scope!=='local-study-only'||
+    !Number.isSafeInteger(value.local.generation)||(value.local.generation as number)<1)throw new NativeAuthFailure('protocol');
+  const user=parseProductIdentity(value.user);if(!user)throw new NativeAuthFailure('protocol');
+  if(!validSessionBudget(value.local.validForMs)||!Number.isFinite(elapsed)||elapsed<0)throw new NativeAuthFailure('protocol');
+  const validForMs=Math.floor(value.local.validForMs-elapsed);
+  if(!validSessionBudget(validForMs))throw new NativeAuthFailure('protocol');
+  return {user,local:{scope:'local-study-only',generation:value.local.generation,validForMs}};
+}
+
 /** A fixed asynchronous native bridge, without cookies/tokens or persistent state. */
 export function createNativeAuthTransport(target:NativeAuthWindow=window as unknown as NativeAuthWindow,
-  clock:NativeAuthClock=defaultClock):NativeAuthTransport {
+  clock:NativeAuthClock=defaultClock):NativeAuthTransport & {retryStartupRead:()=>void} {
   const pending=new Map<string,Pending>();
-  let disposed=false,mutationId:string|null=null;
+  let disposed=false,mutationId:string|null=null,reserved:{id:string;action:NativeIdentityAction}|null=null;
   const trusted=()=>target.location.origin===TRUSTED_ORIGIN&&(target.top===undefined||target.top===target.self);
   const previous=target.__lanternAuthReceive;
   function finish(id:string,reply?:NativeAuthReply,error?:NativeAuthFailure){
@@ -67,7 +83,11 @@ export function createNativeAuthTransport(target:NativeAuthWindow=window as unkn
       const reply={status:value.status as number,body:value.body as Record<string,unknown>};
       const providers=item.action==='providers'&&reply.status===200?parseNativeProviders(value.body):null;
       if(item.action==='providers'&&reply.status===200&&!providers)throw new NativeAuthFailure('protocol');
-      const body=providers?{...providers}:item.action.startsWith('phone-')?reply.body:publicBody(value.body,item.version===2);
+      if(item.action==='closure-confirm'&&reply.status===200){
+        if(!object(reply.body)||Object.keys(reply.body).sort().join(',')!=='caseId,status'||reply.body.status!=='identity-confirmed'||typeof reply.body.caseId!=='string')throw new NativeAuthFailure('protocol');
+        finish(value.id,reply);return;
+      }
+      const body=providers?{...providers}:item.action==='local-session'&&reply.status===200?localBody(value.body,(clock.now??monotonicNow)()-item.startedAt):item.action.startsWith('phone-')?reply.body:publicBody(value.body,item.version===2);
       if(item.version===2&&reply.status!==200&&body.session!==undefined)throw new NativeAuthFailure('protocol');
       if(item.version===2&&reply.status===200){const proof=readSessionProof(value.body,'native',(clock.now??monotonicNow)()-item.startedAt);if(!proof)throw new NativeAuthFailure('protocol');body.session={validForMs:proof.validForMs};}
       finish(value.id,item.action.startsWith('phone-')?parsePhonePublicReply(item.action.slice(6) as 'status'|'challenge'|'bind'|'login',reply):{status:reply.status,body,...item.version===2?{version:2 as const}:{}});
@@ -76,22 +96,50 @@ export function createNativeAuthTransport(target:NativeAuthWindow=window as unkn
   if(trusted())target.__lanternAuthReceive=receive;
   function cancelAll(){for(const id of [...pending.keys()])finish(id,undefined,new NativeAuthFailure('superseded'));}
   return {
+    // Only for a legacy startup fallback racing a late first onAppState. The ETS
+    // Host ignores already-admitted IDs. Never resend writes, start a second
+    // proof or extend the original deadline. A local read may have already
+    // timed out and fallen through to the startup v2 proof.
+    retryStartupRead(){
+      if(disposed||pending.size!==1||!trusted())return;
+      const [[id,item]]=pending;
+      const {action,version}=item;
+      if(item.retried||(action!=='local-session'&&!(action==='session'&&version===2)))return;
+      item.retried=true;
+      try{target.LanternAuthHost!.request(JSON.stringify({id,action,version}));}
+      catch{finish(id,undefined,new NativeAuthFailure('bridge-failed'));}
+    },
+    supportsPhoneAdmission:()=>trusted()&&typeof target.LanternAuthHost?.reserveIdentity==='function',
+    reserveIdentity(action){
+      const host=target.LanternAuthHost;
+      if(disposed||!trusted()||!host)return 'unconfirmed';
+      // Older embedded shells keep their existing password/Huawei path; SMS UI requires the paired Host.
+      if(typeof host.reserveIdentity!=='function')return action.startsWith('phone-')?'unconfirmed':'reserved';
+      try{
+        const id='reserved_'+target.crypto.randomUUID();
+        const result=host.reserveIdentity(id,action);
+        if(result==='reserved'){reserved={id,action};return 'reserved';}
+        return result==='waiting'?'waiting':'unconfirmed';
+      }catch{return 'unconfirmed';}
+    },
     request(action,body,signal,version){
       if(disposed)return Promise.reject(new NativeAuthFailure('disposed'));
       if(version!==undefined&&(version!==2||action!=='session'||body!==undefined))return Promise.reject(new NativeAuthFailure('protocol'));
-      if(!['session','register','login','logout','phone-status','phone-challenge','phone-bind','phone-login','providers','huawei-login','huawei-bind'].includes(action))return Promise.reject(new NativeAuthFailure('protocol'));
-      const mutation=action!=='session'&&action!=='phone-status'&&action!=='providers';
+      if(!['closure-confirm','session','local-session','register','login','logout','phone-status','phone-challenge','phone-bind','phone-login','providers','huawei-login','huawei-bind'].includes(action))return Promise.reject(new NativeAuthFailure('protocol'));
+      const mutation=action!=='session'&&action!=='local-session'&&action!=='phone-status'&&action!=='providers';
       if(mutation&&mutationId!==null)return Promise.reject(new NativeAuthFailure('mutation-busy'));
       const password=action==='register'||action==='login',challenge=action==='phone-challenge',verification=action==='phone-bind'||action==='phone-login';
       if(password?(!body||Object.keys(body).sort().join(',')!=='password,username'||!('username' in body)||!('password' in body)||typeof body.username!=='string'||typeof body.password!=='string'):
         challenge?(!body||Object.keys(body).sort().join(',')!=='phone,purpose'||!('purpose' in body)||!['bind','login'].includes(body.purpose)||normalizeMainlandPhone(body.phone)!==body.phone):
-        verification?!validPhoneVerification(body):body!==undefined)return Promise.reject(new NativeAuthFailure('protocol'));
+        verification?!validPhoneVerification(body):action==='closure-confirm'?!validClosureConfirmation(body):body!==undefined)return Promise.reject(new NativeAuthFailure('protocol'));
       if(signal?.aborted)return Promise.reject(new NativeAuthFailure('superseded'));
       if(!trusted()||typeof target.LanternAuthHost?.request!=='function')return Promise.resolve(unavailable(action));
       if(typeof target.crypto?.randomUUID!=='function')return Promise.resolve(unavailable(action));
       return new Promise((resolve,reject)=>{
-        const id=target.crypto.randomUUID();
-        if(!/^[a-f0-9-]{36}$/i.test(id)||pending.has(id)){reject(new NativeAuthFailure('protocol'));return;}
+        const permit=reserved?.action===action?reserved:null;
+        if(permit)reserved=null;
+        const id=permit?.id??target.crypto.randomUUID();
+        if(!/^(reserved_)?[a-f0-9-]{36}$/i.test(id)||pending.has(id)){reject(new NativeAuthFailure('protocol'));return;}
         if(mutation)mutationId=id;
         const abort=()=>finish(id,undefined,new NativeAuthFailure('superseded'));
         const item:Pending={action,version,startedAt:version===2?(clock.now??monotonicNow)():0,resolve,reject,timer:undefined,removeAbort:()=>signal?.removeEventListener('abort',abort)};
@@ -105,6 +153,10 @@ export function createNativeAuthTransport(target:NativeAuthWindow=window as unkn
           target.LanternAuthHost!.request(serialized);serialized='';
         }catch{finish(id,undefined,new NativeAuthFailure('bridge-failed'));}
       });
+    },
+    isLocalActive(owner,generation){
+      if(disposed||!trusted()||typeof owner!=='string'||!Number.isSafeInteger(generation)||generation<1||typeof target.LanternAuthHost?.isLocalActive!=='function')return false;
+      try{return target.LanternAuthHost.isLocalActive(JSON.stringify({uid:owner,generation}))===true;}catch{return false;}
     },cancelAll,
     dispose(){if(disposed)return;disposed=true;for(const id of [...pending.keys()])finish(id,undefined,new NativeAuthFailure('disposed'));
       if(target.__lanternAuthReceive===receive){if(previous)target.__lanternAuthReceive=previous;else delete target.__lanternAuthReceive;}}
@@ -113,7 +165,7 @@ export function createNativeAuthTransport(target:NativeAuthWindow=window as unkn
 
 declare global {
   interface Window {
-    LanternAuthHost?:{request:(serialized:string)=>unknown};
+    LanternAuthHost?:HostBridge;
     __lanternAuthReceive?:(payload:unknown)=>void;
   }
 }

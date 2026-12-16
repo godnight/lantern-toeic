@@ -1,9 +1,10 @@
 'use client';
+import {INCLUDE_THEME_ART,PUBLIC_COURSE_EDITION} from '@/lib/public-course-edition';
 import type {VocabularyPrevious} from '@/lib/native-workspace-resume';
 
 import {useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {createPortal} from 'react-dom';
-import {ArrowRight,BookOpen,CalendarDays,Check,CheckCircle2,ChevronLeft,ChevronRight,Download,Plus,RefreshCw,Settings2,Upload} from 'lucide-react';
+import {ArrowRight,BookOpen,CalendarDays,Check,CheckCircle2,ChevronLeft,ChevronRight,Download,Plus,RefreshCw,Settings2,Upload,Volume2} from 'lucide-react';
 import type {Theme} from '@/lib/study-model';
 import type {Word} from '@/lib/vocabulary-model';
 import {getWorkflowBook,getCandidateLearningWord,CANDIDATE_CONTENT_PENDING,type WorkflowBookId} from '@/lib/workflow-catalog';
@@ -11,6 +12,8 @@ import type {VocabularyWorkflowController} from '@/lib/use-vocabulary-workflow';
 import {vocabularyPlanMembers,type CandidateStatus,type RawVocabularyRating,type VocabularyPlanDraft,type VocabularyProjection,type VocabularyWorkflowResult} from '@/lib/vocabulary-workflow';
 import {InteractiveExample,type ExampleLookup} from './interactive-example';
 import {SpeechPlayer} from './practice';
+import {getWordAiDisclosure} from '@/lib/ai-content-provenance';
+import {AiContentLabel} from './ai-origin-label';
 import {getWordAudioBindingForSnapshot,isPrivateWordAudioBlocked,PRIVATE_AUDIO_LABEL} from '@/lib/word-audio-bindings-v040';
 import {naturalAudioRegistry,subscribeProductLessonAudio,productLessonAudioState} from '@/lib/lesson-audio';
 import {ThemeScene} from './ui-theme';
@@ -22,9 +25,10 @@ type Workflow=VocabularyWorkflowController;
 const WEEKDAYS=[1,2,3,4,5,6,7];
 const DAY_NAMES=['日','一','二','三','四','五','六'];
 const RATING_NAMES:Record<RawVocabularyRating,string>={known:'认识',fuzzy:'模糊',forgotten:'忘记'};
-const PLAN_CHOICES=[{id:'general-base-1.2',label:'通用基础'},{id:'combined-with-supplement-1.2',label:'托业备考'}] as const;
+const PLAN_CHOICES:readonly {id:WorkflowBookId;label:string}[]=PUBLIC_COURSE_EDITION&&!PUBLIC_COURSE_EDITION.hasCompleteVocabularyPlans?
+ [{id:'scene',label:'托业场景词'}]:[{id:'general-base-1.2',label:'通用基础'},{id:'combined-with-supplement-1.2',label:'托业备考'}];
 const planName=(id:WorkflowBookId)=>PLAN_CHOICES.find(book=>book.id===id)?.label||'当前词本';
-const newPlanDraft=():VocabularyPlanDraft=>({bookId:'general-base-1.2',goal:getWorkflowBook('general-base-1.2').capacity,dailyNew:15,weekdays:[1,2,3,4,5]});
+const newPlanDraft=():VocabularyPlanDraft=>({bookId:PLAN_CHOICES[0].id,goal:getWorkflowBook(PLAN_CHOICES[0].id).capacity,dailyNew:15,weekdays:[1,2,3,4,5]});
 const successful=(result:VocabularyWorkflowResult)=>result.status==='applied'||result.status==='replayed';
 
 // The session heading precedes the card. Measure the actual sticky header rather
@@ -80,18 +84,33 @@ export function evaluatePlanDraft(draft:VocabularyPlanDraft,projection:Vocabular
 /** One presentation editor for every plan entry; the workflow remains authoritative. */
 export function VocabularyPlanEditor({workflow,onLeave,onSaved,backRef,onPendingChange,enabled=true}:{workflow:Workflow;onLeave:()=>void;onSaved:()=>void;backRef?:PlanBackRef;onPendingChange?:(pending:boolean)=>void;enabled?:boolean}){
   const projection=workflow.projection;
-  const initial=useRef<VocabularyPlanDraft>(projection?.plan?{bookId:projection.plan.bookId,goal:projection.plan.goal,dailyNew:projection.plan.dailyNew,weekdays:[...projection.plan.weekdays]}:newPlanDraft());
-  const [draft,setDraft]=useState<VocabularyPlanDraft>(()=>({...initial.current,weekdays:[...initial.current.weekdays]}));
-  const revision=useRef(projection?.plan?.revision??null);
+  const ready=enabled&&workflow.ready&&!workflow.refreshing&&!workflow.error&&!!projection;
+  // An unread partition and a confirmed empty plan are different. Capture the
+  // initial draft and its revision together, once per editor, never on refresh.
+  const seed=(value:VocabularyProjection):VocabularyPlanDraft=>{
+    const plan=value.plan;
+    return plan?{bookId:plan.bookId,goal:plan.goal,dailyNew:plan.dailyNew,weekdays:[...plan.weekdays]}:newPlanDraft();
+  };
+  const [draft,setDraft]=useState<VocabularyPlanDraft|null>(()=>ready&&projection?seed(projection):null);
+  const initial=useRef(draft),revision=useRef(ready?projection?.plan?.revision??null:null);
+  useEffect(()=>{
+    if(initial.current||!ready||!projection)return;
+    initial.current=seed(projection);
+    revision.current=projection.plan?.revision??null;
+    setDraft(initial.current);
+  },[ready,projection]);
   const [phase,setPhase]=useState<'idle'|'waiting'|'review'|'failed'>('idle'),[attempted,setAttempted]=useState(false),[message,setMessage]=useState(''),[readback,setReadback]=useState(false),[resultId,setResultId]=useState('');
   const alive=useRef(true),generation=useRef(0),inFlight=useRef(false),timer=useRef<ReturnType<typeof setTimeout>|null>(null),scope=useRef(workflow.scopeKey);
   scope.current=workflow.scopeKey;
   const form=useRef<HTMLFormElement>(null);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;generation.current++;if(timer.current)clearTimeout(timer.current);};},[]);
   useEffect(()=>{onPendingChange?.(phase==='waiting');return()=>onPendingChange?.(false);},[phase,onPendingChange]);
-  const ready=enabled&&workflow.ready&&!workflow.error&&!!projection;
   const dirty=JSON.stringify(draft)!==JSON.stringify(initial.current);
   const exit=usePlanEditorExit({dirty,attempted,pending:phase==='waiting',onLeave,backRef});
+  if(!draft)return <section className="lp-editor phase2-plan-editor" aria-label="单词安排编辑器">
+    <WorkflowNotice workflow={workflow}/>
+    {!backRef&&<button type="button" className="button secondary" onClick={exit.request}>返回</button>}
+  </section>;
   const estimate=projection?evaluatePlanDraft(draft,projection):null;
   const begin=()=>{
     const id=++generation.current,key=workflow.scopeKey;
@@ -160,7 +179,7 @@ export function planCalendarWeek(projection:VocabularyProjection,weekOffset=0){
 const calendarDate=(value:string)=>`${Number(value.slice(5,7))}月${Number(value.slice(8,10))}日`;
 
 function VocabularyPriorityArt({theme}:{theme?:Theme}){
-  return <div className="phase2-vocabulary-priority-art" aria-hidden="true">{theme==='hollow'?<img src="/phase2-theme/knight-icon-256.png" width="180" height="180" alt=""/>:<svg viewBox="0 0 170 200" focusable="false"><ellipse cx="95" cy="179" rx="58" ry="9" fill="#d3ab89" opacity=".3"/><path d="M73 56c-27-38-58-9-30 9 17 10 27 4 30-9" fill="#8a986a"/><path d="M77 64c18-45 48-27 37-6-7 14-25 15-37 6" fill="#c0cb96"/><path d="m79 64 7 58" stroke="#6e7852" strokeWidth="3" fill="none"/><path d="M64 100h40l-6 38H70Z" fill="#d39872"/><rect x="27" y="137" width="103" height="20" rx="5" fill="#788c72"/><rect x="37" y="132" width="88" height="9" rx="4" fill="#f9f3e2"/><rect x="31" y="159" width="112" height="18" rx="4" fill="#efe4cf"/><path d="M46 160v16m84-16v16" stroke="#cbb68e"/><circle cx="130" cy="74" r="27" fill="#edd1a4"/><path d="M118 75h24m-12-12v24" stroke="#c4a77b" strokeWidth="2"/></svg>}</div>;
+  return <div className="phase2-vocabulary-priority-art" aria-hidden="true">{INCLUDE_THEME_ART&&theme==='hollow'?<img src="/phase2-theme/knight-icon-256.png" width="180" height="180" alt=""/>:<svg viewBox="0 0 170 200" focusable="false"><ellipse cx="95" cy="179" rx="58" ry="9" fill="#d3ab89" opacity=".3"/><path d="M73 56c-27-38-58-9-30 9 17 10 27 4 30-9" fill="#8a986a"/><path d="M77 64c18-45 48-27 37-6-7 14-25 15-37 6" fill="#c0cb96"/><path d="m79 64 7 58" stroke="#6e7852" strokeWidth="3" fill="none"/><path d="M64 100h40l-6 38H70Z" fill="#d39872"/><rect x="27" y="137" width="103" height="20" rx="5" fill="#788c72"/><rect x="37" y="132" width="88" height="9" rx="4" fill="#f9f3e2"/><rect x="31" y="159" width="112" height="18" rx="4" fill="#efe4cf"/><path d="M46 160v16m84-16v16" stroke="#cbb68e"/><circle cx="130" cy="74" r="27" fill="#edd1a4"/><path d="M118 75h24m-12-12v24" stroke="#c4a77b" strokeWidth="2"/></svg>}</div>;
 }
 
 export function candidatePresentation(status:CandidateStatus){
@@ -187,12 +206,30 @@ function resultMessage(result:VocabularyWorkflowResult,success:string){
   }
 }
 
+function WordReadStatus(){
+  const [slow,setSlow]=useState(false);
+  useEffect(()=>{
+    const timer=setTimeout(()=>setSlow(true),1200);
+    return()=>clearTimeout(timer);
+  },[]);
+  return <p role="status" className="v041-word-read-status">{slow?'正在读取计划…':null}</p>;
+}
+
+// Reserve the usual plan layout, without guessing an owner's progress or actions.
+function TodayWordPlaceholder(){
+  return <div className="v041-today-pending">
+    <div className="phase2-vocab-heading"><h2>单词</h2></div>
+    <WordReadStatus/>
+    <div className="v041-today-pending-action" aria-hidden="true"/>
+  </div>;
+}
+
 function WorkflowNotice({workflow}:{workflow:Workflow}){
-  if(workflow.ready&&!workflow.error)return null;
-  return <div className="phase2-vocab-alert" role={workflow.error?'alert':'status'}>
-    <b>{workflow.error?'单词计划暂时不可用':'正在读取单词计划与学习记录'}</b>
-    <p>{workflow.error||'读取完成后再显示任务与进度。'}</p>
-    {workflow.error&&<button type="button" className="text-button" onClick={()=>void workflow.refresh()}><RefreshCw size={15}/>重新读取</button>}
+  if(!workflow.error)return workflow.ready&&workflow.projection?null:<WordReadStatus key={workflow.scopeKey}/>;
+  return <div className="phase2-vocab-alert" role="alert">
+    <b>单词计划暂时不可用</b>
+    <p>{workflow.error}</p>
+    <button type="button" className="text-button" onClick={()=>void workflow.refresh()}><RefreshCw size={15}/>重新读取</button>
   </div>;
 }
 
@@ -202,7 +239,7 @@ export function CandidateAction({workflow,word,disabled=false}:{workflow:Workflo
   useEffect(()=>{setMessage('');setBusy(false);pending.current=false;},[workflow.scopeKey,word.id]);
   const presentation=candidatePresentation(workflow.candidateStatus(word));
   const contentBlocked=presentation.kind==='new'&&!getCandidateLearningWord(word);
-  const blocked=disabled||busy||!workflow.ready||!!workflow.error||!workflow.projection?.plan||presentation.disabled||contentBlocked;
+  const blocked=disabled||busy||!workflow.ready||!!workflow.refreshing||!!workflow.error||!workflow.projection?.plan||presentation.disabled||contentBlocked;
   const add=async()=>{
     if(blocked||pending.current)return;
     const key=workflow.scopeKey;pending.current=true;setBusy(true);setMessage('');
@@ -230,7 +267,7 @@ export function TodayVocabularyTask({workflow,onOpen,onOpenStudy,onPlanOverview,
   const active=workflow.activeSession?.status==='active'?workflow.activeSession:null;
   const saved=active?.queue.filter(step=>!!step.receipt).length??0;
   const open=async()=>{
-    if(disabled||pending.current||!workflow.ready||workflow.error)return;
+    if(disabled||pending.current||!workflow.ready||workflow.refreshing||workflow.error)return;
     if(!plan){onOpen();return;}
     if(workflow.activeSession?.status==='active'){(onOpenStudy||onOpen)();return;}
     const key=workflow.scopeKey;pending.current=true;setBusy(true);setMessage('');
@@ -238,12 +275,13 @@ export function TodayVocabularyTask({workflow,onOpen,onOpenStudy,onPlanOverview,
     catch(error){if(scope.current===key)setMessage(error instanceof Error?error.message:'词组尚未准备好，请重试。');}
     finally{if(scope.current===key){pending.current=false;setBusy(false);}}
   };
-  return <section className={`phase2-today-vocabulary v041-today-vocabulary panel${priority?' workspace-vocabulary-priority workspace-priority':''}${compact?' v040-word-task':''}`} aria-label="今日单词任务">
-    <WorkflowNotice workflow={workflow}/>
+  const loading=!workflow.error&&(!workflow.ready||!projection);
+  return <section className={`phase2-today-vocabulary v041-today-vocabulary panel${priority?' workspace-vocabulary-priority workspace-priority':''}${compact?' v040-word-task':''}`} aria-label="今日单词任务" aria-busy={loading||undefined}>
+    {loading?<TodayWordPlaceholder key={workflow.scopeKey}/>:<WorkflowNotice workflow={workflow}/>}
     {workflow.ready&&!workflow.error&&projection&&<>
       <div className="phase2-vocab-heading"><h2>{compact?'单词':active?'继续背词':!plan?'制定单词计划':projection.daily.goalCompleted?'今日目标已完成':'今日单词'}</h2>{onPlanOverview?<button type="button" className="text-button lp-plan-entry" disabled={disabled} onClick={onPlanOverview}>学习计划<ChevronRight size={16}/></button>:!compact&&plan&&<button type="button" className="text-button" disabled={disabled} onClick={onOpen}>查看计划<ArrowRight size={16}/></button>}</div>
       {active?<div className="v040-word-task-progress"><p>本组 {active.queue.length} 词 · 已保存 {saved} 词</p><progress aria-label="当前词组已保存词数" value={saved} max={Math.max(1,active.queue.length)}/></div>:plan&&<p className="v041-today-progress">新学 {projection.daily.newDone} / {projection.daily.newDone+projection.daily.newRemaining} · 复习 {projection.daily.reviewDone} / {projection.daily.reviewDone+projection.daily.reviewRemaining}</p>}
-      <button type="button" className="button primary" disabled={disabled||busy||!!plan&&!workflow.activeSession&&projection.daily.newRemaining+projection.daily.reviewRemaining===0} onClick={()=>void open()}>
+      <button type="button" className="button primary" disabled={disabled||busy||!!workflow.refreshing||!!plan&&!workflow.activeSession&&projection.daily.newRemaining+projection.daily.reviewRemaining===0} onClick={()=>void open()}>
         {busy?'正在准备…':!plan?'制定单词计划':active?'继续背词':'开始背词'}<ArrowRight size={17}/>
       </button>
       {plan&&!projection.daily.isLearningDay&&<p>今日休息，仍可复习或加练。</p>}
@@ -262,15 +300,21 @@ export function VocabularyStudyCard({workflow,theme,onExampleLookup,overlayBlock
   const step=viewingPrevious?session!.queue[session!.cursor-1]:session?.currentStep;
   useEffect(()=>{const next=JSON.stringify([workflow.scopeKey,session?.id,session?.cursor]);if(identity.current!==next){identity.current=next;choosePrevious(null);}},[workflow.scopeKey,session?.id,session?.cursor]);
   const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[selected,setSelected]=useState<RawVocabularyRating|null>(null);
-  const contentRoot=useRef<HTMLDivElement>(null),wordHeader=useRef<HTMLElement>(null),wordHeading=useRef<HTMLHeadingElement>(null),previousWord=useRef<string|null>(null),focusedReceipt=useRef<string|null>(null);
+  const [pendingAction,setPendingAction]=useState<'rating'|'next'|'correction'|null>(null),[slowNext,setSlowNext]=useState(false);
+  const contentRoot=useRef<HTMLDivElement>(null),wordHeading=useRef<HTMLHeadingElement>(null),previousWord=useRef<string|null>(null),focusedReceipt=useRef<string|null>(null);
   const targetKey=JSON.stringify([workflow.scopeKey,session?.id??null,step?.id??null]);
   const currentTarget=useRef(targetKey),attempt=useRef(0);currentTarget.current=targetKey;
   const pending=useRef(false),scope=useRef(workflow.scopeKey),overlayActive=useRef(overlayBlocked);scope.current=workflow.scopeKey;overlayActive.current=overlayBlocked;
-  useEffect(()=>{++attempt.current;setMessage('');setSelected(null);setBusy(false);pending.current=false;},[targetKey]);
+  useEffect(()=>{++attempt.current;setMessage('');setSelected(null);setBusy(false);setPendingAction(null);pending.current=false;},[targetKey]);
+  useEffect(()=>{
+    setSlowNext(false);
+    if(!busy||pendingAction!=='next')return;
+    const timer=setTimeout(()=>setSlowNext(true),300);
+    return()=>clearTimeout(timer);
+  },[busy,pendingAction,targetKey]);
   useEffect(()=>{
     const wordKey=step?JSON.stringify([workflow.scopeKey,step.id]):null;
     if(contentRoot.current)contentRoot.current.scrollTop=0;
-    if(wordHeader.current)wordHeader.current.scrollTop=0;
     if(previousWord.current&&wordKey&&previousWord.current!==wordKey&&!overlayBlocked){
       const document=contentRoot.current?.ownerDocument,view=document?.defaultView,heading=wordHeading.current;
       if(document&&view&&heading){
@@ -301,29 +345,29 @@ export function VocabularyStudyCard({workflow,theme,onExampleLookup,overlayBlock
     if(!overlayBlocked)contentRoot.current?.focus({preventScroll:true});
   },[workflow.scopeKey,step?.id,step?.receipt?.commandId]);
   const fixedRating=workflow.pendingRating||selected;
-  const blocked=overlayBlocked||!workflow.ready||!!workflow.error||!!session?.blockedReason||busy;
+  const blocked=overlayBlocked||!workflow.ready||!!workflow.refreshing||!!workflow.error||!!session?.blockedReason||busy;
   const run=async(rating?:RawVocabularyRating)=>{
     if(blocked||pending.current||!step)return;
     if(rating&&fixedRating&&fixedRating!==rating)return;
     const key=workflow.scopeKey,request=++attempt.current,target=targetKey;
     const isCurrent=()=>scope.current===key&&currentTarget.current===target&&attempt.current===request;
-    pending.current=true;setBusy(true);setMessage('');
+    pending.current=true;setBusy(true);setPendingAction(rating?'rating':'next');setMessage('');
     if(rating)setSelected(rating);
     try{
       const result=rating?await workflow.submitRating(rating):await workflow.nextStep();
       if(isCurrent())setMessage(resultMessage(result,''));
     }catch(error){if(isCurrent())setMessage(error instanceof Error?error.message:'反馈尚未保存，请重试原操作。');}
-    finally{if(isCurrent()){pending.current=false;setBusy(false);}}
+    finally{if(isCurrent()){pending.current=false;setBusy(false);setPendingAction(null);}}
   };
   const correct=async()=>{
     if(blocked||pending.current||!session||!step?.receipt||step.receipt.rawRating!=='known'||step.correctedToForgotten)return;
     const key=workflow.scopeKey,request=++attempt.current,target=targetKey;
     const isCurrent=()=>scope.current===key&&currentTarget.current===target&&attempt.current===request;
     const fixed={sessionId:session.id,stepId:step.id,commandId:step.receipt.commandId,reviewId:step.receipt.legacyEventId};
-    pending.current=true;setBusy(true);setMessage('');
+    pending.current=true;setBusy(true);setPendingAction('correction');setMessage('');
     try{const result=await workflow.correctRating(fixed);if(isCurrent()){setMessage(resultMessage(result,''));if(successful(result)&&!overlayActive.current)contentRoot.current?.focus({preventScroll:true});}}
     catch(error){if(isCurrent())setMessage(error instanceof Error?error.message:'改判尚未确认，请重试。');}
-    finally{if(isCurrent()){pending.current=false;setBusy(false);}}
+    finally{if(isCurrent()){pending.current=false;setBusy(false);setPendingAction(null);}}
   };
   if(!session)return null;
   if(session.status==='completed')return <section className="phase2-word-finished panel" aria-label="词组完成">
@@ -339,30 +383,38 @@ export function VocabularyStudyCard({workflow,theme,onExampleLookup,overlayBlock
   return <section className="phase2-vocabulary-session" aria-label="单词学习">
     <div className="phase2-word-session-heading"><span>{viewingPrevious?'上一词 · ':''}{intent} · {viewingPrevious?session.cursor:session.cursor+1} / {session.queue.length}</span><span title={session.dayWindow.timezone}>{session.dayWindow.localDate}</span></div>
     {session.blockedReason&&<div className="phase2-vocab-alert" role="alert"><b>原词卡记录尚未确认</b><p>{session.blockedReason}</p><p>请先恢复独立的词库记录备份，再重新读取计划。此状态不计为整组完成，也不会补写学习事件。</p><button type="button" className="text-button" disabled={overlayBlocked||busy} onClick={()=>void workflow.refresh()}><RefreshCw size={15}/>重新核对词卡记录</button></div>}
-    <article className="phase2-word-card panel v045-stable-word-card" tabIndex={-1}>
+    <article className="phase2-word-card panel v045-stable-word-card" tabIndex={-1}><AiContentLabel disclosure={getWordAiDisclosure(step.word)} textName="例句" className="ai-word-corner"/>
       <fieldset disabled={blocked} className="phase2-word-fieldset">
         <legend className="sr-only">先回想，再反馈</legend>
         <div className="phase2-word-layout">
-          <header ref={wordHeader} className="phase2-word-header" role="region" aria-label="单词及音标" tabIndex={0}>
-            <div className="v041-word-heading"><h2 ref={wordHeading} tabIndex={-1} className="phase2-current-word" lang="en">{step.word.word}</h2>
-            {audioHeld?<p className="word-footnote">此词发音待核对，原学习记录保留。</p>:<SpeechPlayer mode="word" key={step.id} text={step.word.word} {...(headwordAudio||{materialId:step.word.id,segmentId:'headword'})} label="听单词发音" sourceLabel={headwordAudio?PRIVATE_AUDIO_LABEL:'单词学习'} renderFeedback={feedback=>wordAudioFeedbackTarget?createPortal(feedback,wordAudioFeedbackTarget):null}/>}</div>
+          <div className="phase2-word-middle"><div ref={contentRoot} className="phase2-word-content" role="region" aria-label="单词内容" tabIndex={0}>
+          <header className="phase2-word-header" aria-label="单词及音标">
+            <div className="v041-word-heading">
+              <h2 ref={wordHeading} tabIndex={-1} className="phase2-current-word" lang="en">{step.word.word}</h2>
+              {audioHeld?<button type="button" className="speech-audio-icon" disabled aria-label="播放 单词发音"><Volume2 size={22} aria-hidden="true"/></button>:
+                <SpeechPlayer mode="word" key={step.id} text={step.word.word} {...(headwordAudio||{materialId:step.word.id,segmentId:'headword'})} label="听单词发音" sourceLabel={headwordAudio?PRIVATE_AUDIO_LABEL:'单词学习'} renderFeedback={feedback=>wordAudioFeedbackTarget?createPortal(feedback,wordAudioFeedbackTarget):null}/>}
+            </div>
             <p className="word-phonetic" lang={reference.phonetics.length?'en':undefined} aria-label="音标">{reference.phonetics.length?reference.phonetics.join(' · '):'暂无音标'}</p>
           </header>
-          <div className="phase2-word-middle"><div ref={contentRoot} className="phase2-word-content" role="region" aria-label="单词内容" tabIndex={0}>
           <div className="phase2-word-body">
             <WorkflowNotice workflow={workflow}/>
             {revealed?<div className="phase2-word-meaning"><p><span className="word-pos">{step.word.pos}</span>{step.word.meaning}</p>
-              {step.word.collocation&&<p lang="en">{step.word.collocation}</p>}
-              {step.word.example&&<div className={`phase2-word-example${audioHeld?' phase2-word-example--silent':''}`}><blockquote><InteractiveExample text={step.word.example} onLookup={onExampleLookup} disabled={overlayBlocked}/></blockquote>{!audioHeld&&<SpeechPlayer mode="example" key={step.id+'-example'} text={step.word.example} {...(exampleAudio||{materialId:step.word.id,segmentId:'example'})} label="听例句发音" sourceLabel={exampleAudio?PRIVATE_AUDIO_LABEL:'单词学习'}/>}</div>}
+              {step.word.example&&<div className="phase2-word-example"><blockquote>
+                <InteractiveExample text={step.word.example} onLookup={onExampleLookup} disabled={overlayBlocked}/>
+                {audioHeld?<button type="button" className="speech-audio-icon" disabled aria-label="播放 例句"><Volume2 size={22} aria-hidden="true"/></button>:
+                  <SpeechPlayer mode="example" key={step.id+'-example'} text={step.word.example} {...(exampleAudio||{materialId:step.word.id,segmentId:'example'})} label="听例句发音" sourceLabel={exampleAudio?PRIVATE_AUDIO_LABEL:'单词学习'} renderFeedback={feedback=>wordAudioFeedbackTarget?createPortal(feedback,wordAudioFeedbackTarget):null}/>}
+              </blockquote></div>}
               {step.word.translation&&<p className="muted">{step.word.translation}</p>}
-              {reference.etymology&&<section className="phase2-word-etymology" aria-label="词源与构词参考"><h3>词源与构词参考</h3><p>{reference.etymology}</p></section>}
+              {step.word.collocation&&<p className="muted" lang="en">{step.word.collocation}</p>}
+              {reference.etymology?<details key={targetKey} className="phase2-word-etymology" aria-label="词源与构词参考"><summary>词源</summary><p>{reference.etymology}</p></details>:null}
             </div>:<p className="phase2-word-prompt">回想释义，再选择熟悉程度。</p>}
+            {audioHeld&&<p className="word-footnote">此词发音待核对，原学习记录保留。</p>}
             {message&&<p className="phase2-vocab-message" role="alert">{message}</p>}
           </div>
           </div><div className="phase2-word-audio-feedback" ref={setWordAudioFeedbackTarget}/></div>
           <footer className="phase2-word-controls">
             <div className="phase2-word-status" role="status" aria-live="polite" aria-atomic="true">
-              {busy?<span>正在保存反馈…</span>:step.correctionPending?<span>改判待确认，请重试。</span>:revealed?<span className="phase2-feedback-saved"><CheckCircle2 size={17}/>{step.correctedToForgotten?'已改为：忘记':'已保存：'+RATING_NAMES[step.receipt!.rawRating]}</span>:fixedRating?<span className="phase2-fixed-feedback">待确认：{RATING_NAMES[fixedRating]}，请重试。</span>:null}
+              {busy&&pendingAction!=='next'?<span>正在保存反馈…</span>:busy&&pendingAction==='next'&&slowNext?<span style={{color:'var(--ui-text-secondary)'}}>正在切换…</span>:step.correctionPending?<span>改判待确认，请重试。</span>:revealed?<span className="phase2-feedback-saved"><CheckCircle2 size={17}/>{step.correctedToForgotten?'已改为：忘记':'已保存：'+RATING_NAMES[step.receipt!.rawRating]}</span>:fixedRating?<span className="phase2-fixed-feedback">待确认：{RATING_NAMES[fixedRating]}，请重试。</span>:null}
             </div>
             {!revealed?<div className="phase2-rating-actions" role="group" aria-label="回想反馈">
               {(['known','fuzzy','forgotten'] as const).map(rating=><button key={rating} type="button" className={`button ${rating==='known'?'primary':'secondary'}`} disabled={blocked||!!fixedRating&&fixedRating!==rating} aria-pressed={fixedRating===rating} aria-busy={busy&&fixedRating===rating} onClick={()=>void run(rating)}><span>{RATING_NAMES[rating]}</span></button>)}
@@ -385,7 +437,7 @@ export function VocabularyPlan({workflow,theme,onExampleLookup,overlayBlocked=fa
   const pending=useRef(false),scope=useRef(workflow.scopeKey);scope.current=workflow.scopeKey;
   useEffect(()=>{setEditing(false);setMessage('');setBusy(false);pending.current=false;setCompletedHidden('');},[workflow.scopeKey]);
   useEffect(()=>{setWeekOffset(0);setSelectedDate(null);},[workflow.scopeKey,projection?.daily.window.localDate]);
-  const blocked=overlayBlocked||!workflow.ready||!!workflow.error||busy;
+  const blocked=overlayBlocked||!workflow.ready||!!workflow.refreshing||!!workflow.error||busy;
   const activeSessionId=workflow.activeSession?.status==='active'?workflow.activeSession.id:null;
   const lessonAudioPhase=useSyncExternalStore(subscribeProductLessonAudio,productLessonAudioState,productLessonAudioState).phase;
   useEffect(()=>{
@@ -452,7 +504,7 @@ export function VocabularyPlan({workflow,theme,onExampleLookup,overlayBlocked=fa
   return <div ref={planRoot} tabIndex={-1} className="phase2-vocabulary-plan v041-vocabulary">
     <WorkflowNotice workflow={workflow}/>
     {workflow.ready&&!workflow.error&&projection&&<>
-      {(editing||!plan)&&(onEditPlan?<section className="panel v041-vocabulary-setup"><h2>尚未设置单词安排</h2><button type="button" className="button primary" disabled={blocked} onClick={edit}>制定单词计划</button></section>:<VocabularyPlanEditor workflow={workflow} onLeave={()=>{if(plan)setEditing(false);else onCancel?.();}} onSaved={()=>setEditing(false)}/>)}
+      {(editing||!plan)&&(onEditPlan?<section className="panel v041-vocabulary-setup"><h2>尚未设置单词安排</h2><button type="button" className="button primary" disabled={blocked} onClick={edit}>制定单词计划</button></section>:<VocabularyPlanEditor key={workflow.scopeKey} workflow={workflow} onLeave={()=>{if(plan)setEditing(false);else onCancel?.();}} onSaved={()=>setEditing(false)}/>)}
       {!editing&&plan&&<>
         {showSession?<VocabularyStudyCard initialPrevious={initialPrevious} onPreviousChange={onPreviousChange} workflow={workflow} theme={theme} onExampleLookup={onExampleLookup} overlayBlocked={overlayBlocked||busy} onFinish={()=>setCompletedHidden(workflow.activeSession?.id||'')}/>:<TodayVocabularyTask workflow={workflow} disabled={blocked} onOpen={openPlan} onOpenStudy={openStudy} compact/>}
         <section className="v041-current-plan panel" aria-label="当前单词计划"><div className="phase2-vocab-heading"><h2>{planName(plan.bookId)}</h2><button type="button" className="text-button" disabled={blocked} onClick={edit}><Settings2 size={16}/>调整</button></div><p>每天 {plan.dailyNew} 个新词 · 每周 {plan.weekdays.length} 天</p><progress aria-label="总目标覆盖进度" value={Math.min(projection.counts.learned,plan.goal)} max={Math.max(1,plan.goal)}/><p>已学 {projection.counts.learned} / {plan.goal}</p>{savedEstimate&&<small>{savedEstimate.title}</small>}
@@ -476,13 +528,15 @@ export function VocabularyPlan({workflow,theme,onExampleLookup,overlayBlocked=fa
 }
 
 /** Management-only reuse of the original scope-checked workflow backup handlers. */
-export function VocabularyWorkflowData({workflow}:{workflow:VocabularyWorkflowController}){
+export function VocabularyWorkflowData({workflow,sourceUnavailable=false}:{workflow:VocabularyWorkflowController;sourceUnavailable?:boolean}){
   const [busy,setBusy]=useState(false),[message,setMessage]=useState('');
   const importInput=useRef<HTMLInputElement>(null),pending=useRef(false),scope=useRef(workflow.scopeKey),latest=useRef(workflow),mounted=useRef(true),generation=useRef(0);
   scope.current=workflow.scopeKey;latest.current=workflow;
   useEffect(()=>{generation.current++;setMessage('');setBusy(false);pending.current=false;},[workflow.scopeKey]);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;generation.current++;};},[]);
-  const blocked=busy||!workflow.ready||!!workflow.error;
+  // The plan panel already explains a failed prerequisite and retries it.
+  // Opening the workflow again cannot repair an unreadable source.
+  const blocked=sourceUnavailable||busy||!workflow.ready||!!workflow.refreshing||!!workflow.error;
   const download=async()=>{
     if(blocked||pending.current)return;const key=workflow.scopeKey,token=generation.current;pending.current=true;setBusy(true);setMessage('');
     const current=()=>mounted.current&&scope.current===key&&generation.current===token;
@@ -504,5 +558,5 @@ export function VocabularyWorkflowData({workflow}:{workflow:VocabularyWorkflowCo
     }catch(error){if(current())setMessage(error instanceof Error?error.message:'备份恢复失败，原记录保留。');}
     finally{if(current()){pending.current=false;setBusy(false);}}
   };
-  return <section className="v041-vocabulary-data" aria-label="学习进度备份与恢复"><h2>学习进度</h2><p>单词计划、候选、词组与普通练习流程。恢复按当前分区校验并合并。</p><WorkflowNotice workflow={workflow}/><div className="button-row"><button type="button" className="button secondary" disabled={blocked} onClick={()=>void download()}><Download size={16}/>备份学习进度</button><button type="button" className="button secondary" disabled={blocked} onClick={()=>importInput.current?.click()}><Upload size={16}/>恢复学习进度</button></div><input ref={importInput} type="file" accept="application/json,.json" hidden disabled={blocked} aria-label="选择工作流备份" onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value='';void restore(file);}}/><details><summary>备份范围</summary><p>各类资料需分别备份，单个文件不包含全部资料。</p><p>不包含完整词库学习事件、普通练习成绩／时长记录或私人题包。缺失旧学习记录的引用不计完成，待确认命令不会自动执行。</p></details>{message&&<p role="status">{message}</p>}</section>;
+  return <section className="v041-vocabulary-data" aria-label="学习进度备份与恢复"><h2>学习进度</h2><p>单词计划、候选、词组与普通练习流程。恢复按当前分区校验并合并。</p>{!sourceUnavailable&&<WorkflowNotice workflow={workflow}/>}<div className="button-row"><button type="button" className="button secondary" disabled={blocked} onClick={()=>void download()}><Download size={16}/>备份学习进度</button><button type="button" className="button secondary" disabled={blocked} onClick={()=>importInput.current?.click()}><Upload size={16}/>恢复学习进度</button></div><input ref={importInput} type="file" accept="application/json,.json" hidden disabled={blocked} aria-label="选择工作流备份" onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value='';void restore(file);}}/><details><summary>备份范围</summary><p>各类资料需分别备份，单个文件不包含全部资料。</p><p>不包含完整词库学习事件、普通练习成绩／时长记录或私人题包。缺失旧学习记录的引用不计完成，待确认命令不会自动执行。</p></details>{message&&<p role="status">{message}</p>}</section>;
 }

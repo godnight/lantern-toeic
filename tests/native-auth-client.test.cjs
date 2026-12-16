@@ -48,6 +48,35 @@ function controller(options={}){
 }
 async function initial(h,value=session(A)){h.value.start();h.reply(0,value);await tick();return h.value.getSnapshot();}
 
+test('late native startup retries only the same read once, preserving the original deadline',async()=>{
+ for(const action of ['local-session','session']){
+  const h=bridge();
+  const p=h.transport.request(action,undefined,undefined,action==='session'?2:undefined);
+  h.timer.advance(14999);
+  h.transport.retryStartupRead();h.transport.retryStartupRead();
+  assert.deepEqual(h.calls,[h.calls[0],h.calls[0]]);
+  assert.equal(h.timer.size,1);
+  h.timer.advance(1);
+  await assert.rejects(p,error=>error.code==='timeout');
+  h.transport.retryStartupRead();assert.equal(h.calls.length,2);
+  h.transport.dispose();
+ }
+});
+
+test('startup retry excludes mutations, discovery, unversioned reads, other frames and ended requests',async()=>{
+ for(const action of ['login','logout','providers','phone-status','session']){
+  const h=bridge();
+  const p=h.transport.request(action,action==='login'?credentials:undefined);
+  h.transport.retryStartupRead();assert.equal(h.calls.length,1);
+  h.transport.dispose();await assert.rejects(p,error=>error.code==='disposed');
+ }
+ const h=bridge(),p=h.transport.request('local-session');
+ h.target.top={};h.transport.retryStartupRead();assert.equal(h.calls.length,1);
+ h.target.top=h.target;h.transport.cancelAll();h.transport.retryStartupRead();
+ assert.equal(h.calls.length,1);await assert.rejects(p,error=>error.code==='superseded');
+ h.transport.dispose();
+});
+
 test('register/login navigation succeeds only after the independent live session proof',async()=>{
  for(const action of ['register','login']){
   const h=controller();
@@ -484,5 +513,25 @@ test('phone binding with the same verified account keeps the replacement proof a
   const first=await initial(h),pending=h.value.mutatePhone('bind',{challengeId:'c'.repeat(32),phone:'+8613800138000',code:'731428'});
   h.reply(1,{status:200,body:{user:A,capabilities:caps,ok:true,phone:'+8613800138000'}});await tick();h.reply(2,session(A));
   assert.equal((await pending).status,200);const next=h.value.getSnapshot();assert.equal(next.user.id,A.id);assert.equal(first.access.sessionSignal.aborted,true);assert.equal(next.access.sessionSignal.aborted,false);assert(next.access.canAccess());
+ }finally{h.value.dispose();}
+});
+
+test('closure confirmation binds the case to the established owner and accepts only its exact receipt',async()=>{
+ const h=controller(),input={caseId:'cab10100-1111-4111-8111-111111111111',challenge:'A'.repeat(43)};
+ try{
+  const a=await initial(h,session(A));
+  let pending=h.value.confirmClosure(a,input);
+  assert.deepEqual(h.calls[1].body,{...input,expectedOwnerId:A.id});
+  h.reply(1,{status:200,body:{status:'identity-confirmed',caseId:input.caseId}});
+  assert.equal(await pending,'confirmed');
+  pending=h.value.confirmClosure(a,input);
+  h.reply(2,{status:200,body:{status:'identity-confirmed',caseId:'11111111-1111-4111-8111-111111111111'}});
+  assert.equal(await pending,'unknown');
+  pending=h.value.confirmClosure(a,input);
+  h.value.suspend();h.value.resume();h.reply(4,session(B));await tick();
+  h.reply(3,{status:200,body:{status:'identity-confirmed',caseId:input.caseId}});
+  assert.equal(await pending,'unknown');
+  const count=h.calls.length;assert.equal(await h.value.confirmClosure(a,input),'unauthenticated');
+  assert.equal(h.calls.length,count);assert.equal(h.value.getSnapshot().user.id,B.id);
  }finally{h.value.dispose();}
 });

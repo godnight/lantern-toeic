@@ -49,4 +49,19 @@ test('web registration and signed-in management preserve their legacy entry',()=
  assert.match(web,/name="username"/);assert.match(web,/>注册<\/button>/);assert.match(web,/账号说明/);
  const nativeUser=renderToStaticMarkup(React.createElement(AccountPanel,{...props,state:{...ready,user:A}}));
  assert.match(nativeUser,/当前账号/);assert.match(nativeUser,/退出本机/);
+ const landing=renderToStaticMarkup(React.createElement(AccountPanel,{...props,state:ready}));
+ for(const html of [web,nativeUser,landing]){assert.doesNotMatch(html,/登录有效期为\s*12\s*小时|本机学习记录不会自动随账号迁移/);assert.match(html,/3[–-]32/);assert.match(html,/8[–-]128/);assert.match(html,/申请注销账号/);}
+});
+
+test('verified Huawei, SMS and password share the sign-in screen, with explicit signed-in bindings',()=>{
+ const huawei={login:true,binding:true,onLogin(){},onBind(){}};
+ const phone={login:true,binding:true,form:null,onOpen(){},onClose(){}};
+ const render=(user,options)=>renderToStaticMarkup(React.createElement(AccountPanel,{...props,state:{...ready,user},huawei,phone:options}));
+ const guest=render(null,phone);
+ assert.match(guest,/login-simple-primary[^>]*>华为账号登录/);
+ assert.match(guest,/华为账号登录.*手机号验证码登录.*账号密码登录/);assert.doesNotMatch(guest,/绑定手机号/);
+ const signed=render(A,phone);assert.match(signed,/绑定手机号/);assert.match(signed,/绑定华为账号/);
+ assert.doesNotMatch(signed,/手机号验证码登录/);
+ assert.doesNotMatch(render(null,{...phone,login:false}),/手机号验证码登录/);
+ assert.doesNotMatch(render(A,{...phone,binding:false}),/绑定手机号/);
 });

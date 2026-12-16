@@ -7,6 +7,7 @@ const ts=require(path.join(root,'node_modules/typescript'));
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const {createSourceLoader}=require(path.join(root,'tests/helpers/actual-source-loader.cjs'));
 function load(file,imports={},globals={}){
+ if(file==='app/learn/vocabulary-library.tsx')imports={...require('./helpers/prepared-workspace-fixture.cjs').preparedWorkspaceImports(root),...imports};
  const source=createSourceLoader({root,imports,globals:{queueMicrotask,...globals}});
  if(file!=='app/learn/vocabulary-library.tsx'||path.resolve(componentFile)===path.resolve(root,file))return source.load(file);
  // Preserve the existing explicit component-override contract while resolving

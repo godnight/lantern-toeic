@@ -1,4 +1,6 @@
 import {canonicalJson,canonicalValue,canonicalHash,type JsonValue} from './domain-command';
+import {workflowBackupAiMetadata, type AiExportMetadata} from './ai-export-metadata';
+import {validAiExportMetadata} from './ai-export-metadata-format.mjs';
 export type {JsonValue} from './domain-command';
 
 export type WorkflowScope={kind:'web-owner'|'harmony-owner';ownerId:string}|{kind:'web-local';partition:'existing-device'}|{kind:'harmony-device';partition:'existing-device'};
@@ -11,10 +13,14 @@ export type DomainWrite={collection:DomainCollection;id:string;revision:number;v
 export type DomainCommit={commandId:string;occurredAt:string;payload:JsonValue;expected:DomainExpectation[];writes:DomainWrite[]};
 export type DomainCommitReceipt={commandId:string;payloadHash:string;eventIds:string[];revisions:{collection:DomainCollection;id:string;revision:number}[];durableAt:string};
 export type DomainBlockedReason='scope'|'schema'|'corrupt'|'quota'|'unavailable'|'closed'|'aborted'|'reference-unverified';
+export type DomainReadStage='open-start'|'open-ok'|'open-blocked'|'open-error'|'transaction-start'|'request-ok'|'transaction-ok'|'transaction-error';
+type ReadObserver=(stage:DomainReadStage)=>void;
+function observeRead(observer:ReadObserver|undefined,stage:DomainReadStage){try{observer?.(stage);}catch{/* Diagnostics cannot change storage behavior. */}}
 export type DomainCommitResult={status:'committed'|'replayed';receipt:DomainCommitReceipt}|{status:'conflict';reason:'payload'|'revision'|'event';collection?:DomainCollection;id?:string}|{status:'blocked';reason:DomainBlockedReason}|{status:'unknown';commandId:string};
 export type DomainStoredCommand={command:DomainCommit;canonicalPayload:string;payloadHash:string;receipt:DomainCommitReceipt;provenance:'local'|'restored-unverified'};
-export type WorkflowBackup={kind:'lantern-workflow';schemaVersion:1;scope:WorkflowScope;records:{[K in DomainCollection]:DomainRecord[]};commands:DomainStoredCommand[]};
+export type WorkflowBackup={kind:'lantern-workflow';schemaVersion:1;scope:WorkflowScope;records:{[K in DomainCollection]:DomainRecord[]};commands:DomainStoredCommand[];metadata?:AiExportMetadata};
 export type DomainRestoreResult={status:'committed'|'replayed';addedRecords:number;addedCommands:number;requiresReferenceVerification:boolean}|{status:'conflict';reason:'payload';collection?:DomainCollection|'receipts';id?:string}|{status:'blocked';reason:DomainBlockedReason};
+type PracticeHistoryMerge={validateWorkflow:(backup:WorkflowBackup)=>void;isCurrent:()=>boolean};
 export type DomainRestoreConfirmation={records:DomainWrite[];commands:{commandId:string;canonicalPayload:string}[]};
 export type DomainRestoreConfirmationResult={status:'committed'|'replayed';confirmedRecords:number;confirmedCommands:number}|{status:'conflict';reason:'payload'}|{status:'blocked';reason:DomainBlockedReason};
 type StoredRow=DomainRecord & {scopeKey:string;schemaVersion:1;canonicalValue:string;provenance:DomainProvenance};
@@ -68,7 +74,8 @@ function storedRow(raw:unknown,scopeKey:string):StoredRow {
  if(!object(raw)||raw.scopeKey!==scopeKey||raw.schemaVersion!==1||!validId(raw.id)||!revision(raw.revision)||(raw.provenance!=='local'&&raw.provenance!=='restored-unverified')||typeof raw.canonicalValue!=='string'||canonicalJson(raw.value)!==raw.canonicalValue)throw new DomainRepositoryError('corrupt');
  return raw as StoredRow;
 }
-function externalRow(row:StoredRow):DomainRecord{return {id:row.id,revision:row.revision,value:canonicalValue(row.value),provenance:row.provenance};}
+// storedRow already matched this text against the canonical form of row.value.
+function externalRow(row:StoredRow):DomainRecord{return {id:row.id,revision:row.revision,value:JSON.parse(row.canonicalValue),provenance:row.provenance};}
 function parseReceipt(input:unknown,command:DomainCommit,hash:string):DomainCommitReceipt {
  if(!object(input))throw new DomainRepositoryError('corrupt');strictKeys(input,['commandId','payloadHash','eventIds','revisions','durableAt']);
  if(input.commandId!==command.commandId||input.payloadHash!==hash||typeof input.durableAt!=='string'||!Number.isFinite(Date.parse(input.durableAt))||canonicalJson(input.eventIds)!==canonicalJson(command.writes.filter(row=>row.collection==='events').map(row=>row.id))||canonicalJson(input.revisions)!==canonicalJson(command.writes.map(({collection,id,revision})=>({collection,id,revision}))))throw new DomainRepositoryError('corrupt');
@@ -87,17 +94,58 @@ function failure(error:unknown):DomainBlockedReason {
  return name==='QuotaExceededError'?'quota':name==='VersionError'?'schema':name==='AbortError'?'aborted':'unavailable';
 }
 
+// Only compare fresh structured clones from IndexedDB against a private,
+// fully checked JSON tree. The reference bounds recursion even for a corrupt
+// cyclic input. Do not stringify for equality (NaN and null would collide).
+function sameStoredJson(current:unknown,checked:JsonValue):boolean {
+ if(checked===null||typeof checked!=='object')return Object.is(current,checked);
+ if(current===null||typeof current!=='object'||Object.getPrototypeOf(current)!==Object.getPrototypeOf(checked))return false;
+ if(Object.getOwnPropertySymbols(current).length)return false;
+ if(Array.isArray(checked)&&(!Array.isArray(current)||current.length!==checked.length))return false;
+ const keys=Object.keys(checked);
+ if(Object.keys(current).length!==keys.length)return false;
+ for(const key of keys){
+  const field=Object.getOwnPropertyDescriptor(current,key);
+  if(!field?.enumerable||!('value' in field)||!sameStoredJson(field.value,(checked as Record<string,JsonValue>)[key]))return false;
+ }
+ return true;
+}
+
 /** Scope-bound storage primitive. Committed means this IDB batch only, never legacy/remote ack. */
 export class LearningDomainRepository {
  readonly scope:Readonly<WorkflowScope>;readonly scopeKey:string;
  private closed=false;
- constructor(private db:IDBDatabase|null,scope:WorkflowScope,private unavailable?:DomainBlockedReason){this.scope=Object.freeze(canonicalValue(scope) as WorkflowScope);this.scopeKey=workflowScopeKey(this.scope);}
- close(){this.closed=true;this.db?.close();}
+ private verifiedCommands=new Map<string,{input:JsonValue;output:string;units:number}>();
+ private verifiedCommandUnits=0;
+ constructor(private db:IDBDatabase|null,scope:WorkflowScope,private unavailable?:DomainBlockedReason,private readObserver?:ReadObserver){this.scope=Object.freeze(canonicalValue(scope) as WorkflowScope);this.scopeKey=workflowScopeKey(this.scope);}
+ close(){this.closed=true;this.verifiedCommands.clear();this.verifiedCommandUnits=0;this.db?.close();}
+ private snapshotCommand(raw:unknown):DomainStoredCommand {
+  // Always read the current row from this transaction. Reuse validation only
+  // when EVERY JSON field is exactly equal, never just its ID/revision/hash.
+  // JSON validation still rejects non-JSON shapes; a changed row takes the full
+  // command/receipt/hash path. Cached output is private and returned as a copy.
+  const id=object(raw)&&typeof raw.id==='string'?raw.id:'';
+  const old=this.verifiedCommands.get(id);
+  if(old&&sameStoredJson(raw,old.input))return JSON.parse(old.output) as DomainStoredCommand;
+  const input=canonicalJson(raw);
+  const result=externalCommand(commandRow(raw,this.scopeKey)),output=JSON.stringify(result);
+  const units=input.length+output.length,limit=4*1024*1024; // Per-open serialized character budget
+  if(old){this.verifiedCommandUnits-=old.units;this.verifiedCommands.delete(id);}
+  if(units<=limit){
+   while(this.verifiedCommands.size>=256||this.verifiedCommandUnits+units>limit){
+    const first=this.verifiedCommands.keys().next().value;if(first===undefined)break;
+    const prior=this.verifiedCommands.get(first)!;this.verifiedCommandUnits-=prior.units;this.verifiedCommands.delete(first);
+   }
+   this.verifiedCommands.set(id,{input:JSON.parse(input),output,units});this.verifiedCommandUnits+=units;
+  }
+  return result;
+ }
  private async transaction<T>(mode:IDBTransactionMode,action:(tx:IDBTransaction)=>Promise<T>):Promise<T>{
   if(this.closed)throw new DomainRepositoryError('closed');if(!this.db||this.unavailable)throw new DomainRepositoryError(this.unavailable??'unavailable');
   const tx=this.db.transaction(STORES,mode);
   const done=new Promise<void>((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error??new DomainRepositoryError('aborted'));tx.onerror=()=>{};});void done.catch(()=>{});
-  try{const result=await action(tx);await done;return result;}catch(error){try{tx.abort();}catch{/* already terminal */}await done.catch(()=>{});throw error;}
+  if(mode==='readonly')observeRead(this.readObserver,'transaction-start');
+  try{const result=await action(tx);if(mode==='readonly')observeRead(this.readObserver,'request-ok');await done;if(mode==='readonly')observeRead(this.readObserver,'transaction-ok');return result;}catch(error){if(mode==='readonly')observeRead(this.readObserver,'transaction-error');try{tx.abort();}catch{/* already terminal */}await done.catch(()=>{});throw error;}
  }
  private async row(tx:IDBTransaction,name:DomainCollection,id:string):Promise<StoredRow|undefined>{
   const value=await request(tx.objectStore(name).get([this.scopeKey,id]));return value===undefined?undefined:storedRow(value,this.scopeKey);
@@ -139,28 +187,61 @@ export class LearningDomainRepository {
    });
   }catch(error){return {status:'blocked',reason:failure(error)};}
  }
- async exportBackup():Promise<WorkflowBackup>{
-  return this.transaction('readonly',async tx=>{
+ private async snapshot(tx:IDBTransaction):Promise<WorkflowBackup>{
    await this.capacity(tx);
    const records={} as WorkflowBackup['records'];
-   for(const name of DOMAIN_COLLECTIONS)records[name]=(await request(tx.objectStore(name).index('scope').getAll(this.scopeKey))).map(value=>externalRow(storedRow(value,this.scopeKey)));
-   const commands=(await request(tx.objectStore('receipts').index('scope').getAll(this.scopeKey))).map(value=>externalCommand(commandRow(value,this.scopeKey)));
+   const readAll=(name:string)=>request(tx.objectStore(name).index('scope').getAll(this.scopeKey));
+   const [rows,receipts]=await Promise.all([Promise.all(DOMAIN_COLLECTIONS.map(readAll)),readAll('receipts')]);
+   DOMAIN_COLLECTIONS.forEach((name,index)=>{records[name]=rows[index].map(value=>externalRow(storedRow(value,this.scopeKey)));});
+   const commands=receipts.map(value=>this.snapshotCommand(value));
    return {kind:'lantern-workflow',schemaVersion:1,scope:canonicalValue(this.scope) as WorkflowScope,records,commands};
-  });
+ }
+ /** Internal atomic read keeps every storage/receipt check, without preparing
+  * export-only provenance for each ordinary learning operation. */
+ async readSnapshot():Promise<WorkflowBackup>{return this.transaction('readonly',tx=>this.snapshot(tx));}
+ async exportBackup():Promise<WorkflowBackup>{
+  const backup=await this.readSnapshot();
+  const metadata=workflowBackupAiMetadata(backup);
+  return metadata?{...backup,metadata}:backup;
  }
  /** Restore never executes an intent, changes scope, or trusts an imported legacy acknowledgement. */
- async restoreBackup(input:unknown):Promise<DomainRestoreResult>{
+ async restoreBackup(input:unknown,history?:PracticeHistoryMerge):Promise<DomainRestoreResult>{
+  const guard=()=>{if(history&&!history.isCurrent())throw new DomainRepositoryError('scope');};
   try{
+   guard();
    const backup=this.parseBackup(input); // Full validation and canonical identity before any write transaction.
+   if(history){try{history.validateWorkflow(backup);}catch{return {status:'blocked',reason:'corrupt'};}}
    return await this.transaction('readwrite',async tx=>{
-    let addedRecords=0,addedCommands=0,incomingRecords=0,incomingCommands=0,requiresReferenceVerification=false;
-    // Preflight all collisions before writes. Any ID/content mismatch rejects the whole merge.
-    for(const name of DOMAIN_COLLECTIONS)for(const row of backup.records[name]){const old=await this.row(tx,name,row.id);if(old&&(old.revision!==row.revision||old.canonicalValue!==canonicalJson(row.value)))return {status:'conflict',reason:'payload',collection:name,id:row.id};if(!old)incomingRecords++;if(!old||old.provenance==='restored-unverified')requiresReferenceVerification=true;}
-    for(const row of backup.commands){const old=await this.receipt(tx,row.command.commandId);if(old&&old.canonicalPayload!==row.canonicalPayload)return {status:'conflict',reason:'payload',collection:'receipts',id:row.command.commandId};if(!old)incomingCommands++;if(!old||old.provenance==='restored-unverified')requiresReferenceVerification=true;}
-    await this.capacity(tx,incomingRecords,incomingCommands);
-    for(const name of DOMAIN_COLLECTIONS)for(const row of backup.records[name]){if(await this.row(tx,name,row.id))continue;await request(tx.objectStore(name).add({...row,scopeKey:this.scopeKey,schemaVersion:1,canonicalValue:canonicalJson(row.value),provenance:'restored-unverified'} satisfies StoredRow));addedRecords++;}
-    for(const row of backup.commands){if(await this.receipt(tx,row.command.commandId))continue;await request(tx.objectStore('receipts').add({...row,scopeKey:this.scopeKey,id:row.command.commandId,schemaVersion:1,provenance:'restored-unverified'} satisfies StoredCommand));addedCommands++;}
-    return {status:addedRecords||addedCommands?'committed':'replayed',addedRecords,addedCommands,requiresReferenceVerification};
+    const merged=history?await this.snapshot(tx):undefined;
+    if(merged&&history){try{history.validateWorkflow(merged);}catch{return {status:'blocked',reason:'corrupt'};}}
+    const additions:{name:DomainCollection;row:DomainRecord}[]=[],receipts:DomainStoredCommand[]=[];
+    let requiresReferenceVerification=false;
+    for(const name of DOMAIN_COLLECTIONS)for(const row of backup.records[name]){
+     const old=await this.row(tx,name,row.id);
+     if(old){
+      // The selected group is local navigation. Both independently validated
+      // histories retain their real sessions and original start receipts.
+      const keepPointer=history&&name==='sessions'&&row.id==='practice:active';
+      if(!keepPointer&&(old.revision!==row.revision||old.canonicalValue!==canonicalJson(row.value)))return {status:'conflict',reason:'payload',collection:name,id:row.id};
+      if(old.provenance==='restored-unverified')requiresReferenceVerification=true;
+     }else{
+      additions.push({name,row});merged?.records[name].push(row);requiresReferenceVerification=true;
+     }
+    }
+    for(const row of backup.commands){
+     const old=await this.receipt(tx,row.command.commandId);
+     if(old&&old.canonicalPayload!==row.canonicalPayload)return {status:'conflict',reason:'payload',collection:'receipts',id:row.command.commandId};
+     if(!old){receipts.push(row);merged?.commands.push(row);}
+     if(!old||old.provenance==='restored-unverified')requiresReferenceVerification=true;
+    }
+    // Two valid backups can reserve the same answer ID in different sessions.
+    // Validate their union under the same writer transaction before any insert.
+    if(merged&&history){try{history.validateWorkflow(merged);}catch{return {status:'conflict',reason:'payload'};}}
+    await this.capacity(tx,additions.length,receipts.length);
+    for(const {name,row} of additions){guard();await request(tx.objectStore(name).add({...row,scopeKey:this.scopeKey,schemaVersion:1,canonicalValue:canonicalJson(row.value),provenance:'restored-unverified'} satisfies StoredRow));}
+    for(const row of receipts){guard();await request(tx.objectStore('receipts').add({...row,scopeKey:this.scopeKey,id:row.command.commandId,schemaVersion:1,provenance:'restored-unverified'} satisfies StoredCommand));}
+    guard();
+    return {status:additions.length||receipts.length?'committed':'replayed',addedRecords:additions.length,addedCommands:receipts.length,requiresReferenceVerification};
    });
   }catch(error){return {status:'blocked',reason:failure(error)};}
  }
@@ -187,7 +268,8 @@ export class LearningDomainRepository {
  }
  private parseBackup(input:unknown):WorkflowBackup{
   if(typeof input==='string'){try{input=JSON.parse(input);}catch{throw new DomainRepositoryError('corrupt');}}
-  if(!object(input))throw new DomainRepositoryError('corrupt');strictKeys(input,['kind','schemaVersion','scope','records','commands']);
+  if(!object(input))throw new DomainRepositoryError('corrupt');strictKeys(input,['kind','schemaVersion','scope','records','commands','metadata']);
+  if('metadata' in input&&!validAiExportMetadata(input.metadata))throw new DomainRepositoryError('corrupt');
   if(input.kind!=='lantern-workflow'||input.schemaVersion!==1)throw new DomainRepositoryError('schema');
   if(workflowScopeKey(input.scope as WorkflowScope)!==this.scopeKey)throw new DomainRepositoryError('scope');
   if(!object(input.records)||!Array.isArray(input.commands)||input.commands.length>MAX_COMMANDS)throw new DomainRepositoryError('corrupt');strictKeys(input.records,[...DOMAIN_COLLECTIONS]);
@@ -205,22 +287,23 @@ export class LearningDomainRepository {
  }
 }
 
-export async function openLearningDomainRepository(scope:WorkflowScope,options:{factory?:IDBFactory;name?:string}={}):Promise<LearningDomainRepository>{
+export async function openLearningDomainRepository(scope:WorkflowScope,options:{factory?:IDBFactory;name?:string;observeRead?:ReadObserver}={}):Promise<LearningDomainRepository>{
  workflowScopeKey(scope);
  try{
   const factory=options.factory??globalThis.indexedDB;if(!factory)return new LearningDomainRepository(null,scope,'unavailable');
   const db=await new Promise<IDBDatabase>((resolve,reject)=>{
+   observeRead(options.observeRead,'open-start');
    const req=factory.open(options.name??DB_NAME,1);let settled=false;
    req.onupgradeneeded=()=>{for(const name of STORES){const store=req.result.createObjectStore(name,{keyPath:['scopeKey','id']});store.createIndex('scope','scopeKey');}};
-   req.onsuccess=()=>{if(settled){req.result.close();return;}settled=true;resolve(req.result);};
-   req.onerror=()=>{if(!settled){settled=true;reject(req.error);}};
-   req.onblocked=()=>{if(!settled){settled=true;reject(new DomainRepositoryError('unavailable'));}};
+   req.onsuccess=()=>{if(settled){req.result.close();return;}settled=true;observeRead(options.observeRead,'open-ok');resolve(req.result);};
+   req.onerror=()=>{if(!settled){settled=true;observeRead(options.observeRead,'open-error');reject(req.error);}};
+   req.onblocked=()=>{if(!settled){settled=true;reject(new DomainRepositoryError('unavailable'));observeRead(options.observeRead,'open-blocked');}};
   });
   const valid=STORES.every(name=>db.objectStoreNames.contains(name));
   if(!valid){db.close();return new LearningDomainRepository(null,scope,'schema');}
   const check=db.transaction(STORES,'readonly');
   for(const name of STORES){const store=check.objectStore(name);if(canonicalJson(store.keyPath)!==canonicalJson(['scopeKey','id'])||!store.indexNames.contains('scope')||store.index('scope').keyPath!=='scopeKey'||store.index('scope').unique||store.index('scope').multiEntry){db.close();return new LearningDomainRepository(null,scope,'schema');}}
   db.onversionchange=()=>db.close();
-  return new LearningDomainRepository(db,scope);
+  return new LearningDomainRepository(db,scope,undefined,options.observeRead);
  }catch(error){return new LearningDomainRepository(null,scope,failure(error));}
 }

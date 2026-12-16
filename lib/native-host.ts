@@ -2,6 +2,10 @@ type BackHandler = { priority: number; handle: () => boolean };
 const backHandlers = new Set<BackHandler>();
 const stateListeners = new Set<(foreground: boolean) => void>();
 let foreground = true;
+// The initial foreground default supports older hosts. It is not the page-ready
+// acknowledgement sent by Index.ets after the main frame finishes loading.
+let awaitingFirstState = false;
+export function awaitingNativePageState() { return awaitingFirstState; }
 
 declare global {
   interface Window {
@@ -30,9 +34,11 @@ export function registerNativeBack(handle: () => boolean, priority = 0) {
 // It exposes no filesystem, network, identity or arbitrary native operations.
 export function installHarmonyHost() {
   if (window.location.origin !== 'https://lantern.local' || window.__LANTERN_HARMONY__) return;
+  awaitingFirstState = true;
   window.__LANTERN_HARMONY__ = {
     onAppState(value) {
       if (typeof value !== 'boolean') return false;
+      awaitingFirstState = false;
       foreground = value;
       for (const listener of stateListeners) {
         try { listener(value); } catch { /* Other consumers must still pause. */ }

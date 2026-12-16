@@ -2,7 +2,7 @@
 export const EXAM_LIMITS = Object.freeze({
   importBytes: 96 * 1024 * 1024, assetBytes: 50 * 1024 * 1024,
   imageBytes: 6 * 1024 * 1024, decodedBytes: 64 * 1024 * 1024,
-  ownerBytes: 192 * 1024 * 1024, backupBytes: 224 * 1024 * 1024,
+  ownerBytes: 384 * 1024 * 1024, backupBytes: 416 * 1024 * 1024,
   assets: 100, packages: 20, attempts: 1000,
 });
 export const PART_COUNTS = [6, 25, 39, 30, 30, 16, 54] as const;

@@ -8,8 +8,8 @@ const {waitForWordHeaderEdge}=require('./word-header-edge.cjs');
 const {waitForWordWorkspace}=require('./word-workspace-ready.cjs');
 
 async function verifyWordHeaderEdge(page){
-    await page.setContent('<div class="phase2-word-header" tabindex="0" style="height:80px;width:200px;overflow:auto"><div style="height:400px">Synthetic scrolling</div></div>');
-    const header=page.locator('.phase2-word-header');
+    await page.setContent('<div class="phase2-word-content" tabindex="0" style="height:80px;width:200px;overflow:auto"><header class="phase2-word-header">Synthetic heading</header><div style="height:400px">Synthetic scrolling</div></div>');
+    const header=page.locator('.phase2-word-content');
     await header.evaluate(el=>{el.scrollTop=100;});
     let settled=false;
     const start=waitForWordHeaderEdge(page,header,'start','synthetic').then(()=>{settled=true;});

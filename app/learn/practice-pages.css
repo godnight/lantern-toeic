@@ -1,4 +1,8 @@
 .listening-entry{width:100%;text-align:left;min-height:56px;}
+.practice-confidence{min-height:44px;display:flex;align-items:center;color:var(--ui-text-secondary,var(--muted-foreground));}
+.practice-confidence label{min-height:44px;display:inline-flex;align-items:center;gap:8px;cursor:pointer;}
+.practice-confidence input{width:18px;height:18px;accent-color:var(--ui-primary,var(--primary));}
+.practice-confidence input:focus-visible{outline:2px solid var(--ui-primary,var(--primary));outline-offset:3px;}
 .listening-page{width:min(100%,860px);margin:0 auto;padding:0 0 max(32px,env(safe-area-inset-bottom));color:var(--ui-text,var(--foreground));}
 .listening-page>header{display:flex;align-items:center;gap:16px;min-height:56px;}
 .listening-page>header h1{font-size:1.25rem;margin:0;}
@@ -11,6 +15,18 @@
 .listening-whole>.button{width:100%;min-height:48px;}
 .listening-page .v041-task-row{min-height:54px;}
 .listening-page .v041-task-row span{min-width:0;overflow-wrap:anywhere;}
+/* Day/night listening selection details, scoped away from the question screen. */
+body:is([data-ui-theme="day"],[data-ui-theme="night"]) .listening-page .listening-selection{border-color:transparent;border-radius:14px;box-shadow:none;}
+body:is([data-ui-theme="day"],[data-ui-theme="night"]) .listening-page .button{border-radius:10px;box-shadow:none;}
+body:is([data-ui-theme="day"],[data-ui-theme="night"]) .listening-page .listening-whole .button:not(:disabled){background:var(--ui-primary);border-color:var(--ui-primary);color:var(--ui-on-primary);}
+body:is([data-ui-theme="day"],[data-ui-theme="night"]) .listening-page .button:disabled{background:var(--ui-surface-muted);border-color:transparent;color:var(--ui-text-secondary);opacity:.78;}
+body:is([data-ui-theme="day"],[data-ui-theme="night"]) .listening-page>header .text-button,
+body:is([data-ui-theme="day"],[data-ui-theme="night"]) .listening-page .practice-task-menu>.text-button{color:var(--ui-text-secondary);}
+body:is([data-ui-theme="day"],[data-ui-theme="night"]) .listening-page .listening-collections button{border-radius:10px;}
+body:is([data-ui-theme="day"],[data-ui-theme="night"]) .listening-page .listening-collections button[aria-pressed="true"]{background:var(--ui-selection);border-color:var(--ui-primary);color:var(--ui-text);}
+body:is([data-ui-theme="day"],[data-ui-theme="night"]) .listening-page .practice-task-row .button:not(:disabled){background:var(--ui-surface-muted);border-color:var(--ui-control-border);color:var(--ui-text);}
+body:is([data-ui-theme="day"],[data-ui-theme="night"]) .listening-page :is(.v041-task-rows,.v041-task-row,.v041-secondary-tools){border-color:var(--ui-divider);}
+body:is([data-ui-theme="day"],[data-ui-theme="night"]) .listening-page .v041-task-rows{border-top-color:transparent;}
 .listening-practice-page{min-height:100dvh;width:100%;background:var(--ui-background,var(--background));color:var(--ui-text,var(--foreground));padding:0 22px max(32px,env(safe-area-inset-bottom));}
 .listening-practice-header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:16px;min-height:64px;max-width:860px;margin:0 auto;background:var(--ui-background,var(--background));}
 .listening-practice-header h1{font-size:1.2rem;line-height:1.35;margin:0;}
@@ -24,3 +40,31 @@
 .listening-practice-content .practice-audio-restart{grid-column:2/-1;justify-self:start;}
 .listening-practice-content .answer-option{min-width:0;overflow-wrap:anywhere;}
 @media(max-width:359px){.listening-page .listening-selection{padding:16px;}.listening-practice-page{padding-left:16px;padding-right:16px;}.listening-practice-content .practice-audio-player{grid-template-columns:44px minmax(0,1fr);}.listening-practice-content .practice-audio-player>.speed-select{grid-column:2;justify-self:start;}}
+
+
+/* Reading remains in the existing dialog: the content scrolls, the shell does not resize on answer. */
+body[data-ui-theme] .practice-dialog.practice-dialog[data-practice-kind="reading"]{height:min(760px,calc(100dvh - 20px));}
+.practice-dialog[data-practice-kind="reading"] .question-scroll{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;}
+.practice-dialog[data-practice-kind="reading"] .training-question-nav{flex-wrap:nowrap;max-height:none;overflow-x:auto;overflow-y:hidden;}
+.practice-dialog[data-practice-kind="reading"] .training-question-nav button{flex:none;}
+/* Reserve the longest reading action label; narrow dialogs keep the existing
+   full-width control. Submitting must not move the button's left edge. */
+@media(min-width:701px){.practice-dialog[data-practice-kind="reading"] .practice-footer>.button{width:11em;max-width:100%;flex-shrink:0;white-space:nowrap;}}
+.practice-dialog[data-practice-kind="reading"] .session-complete{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;}
+.practice-dialog .session-complete,.listening-practice-content .session-complete{display:grid;align-content:start;justify-items:center;gap:10px;padding:4px 0 20px;text-align:center;}
+.session-complete h2{margin:0;font-size:clamp(2rem,5vw,3rem);line-height:1.2;}
+.session-complete>p{margin:0;}
+.practice-complete-actions{display:grid;gap:8px;width:min(100%,28rem);}
+.practice-complete-actions button{min-height:44px;}
+.practice-complete-materials,.practice-complete-other{width:min(100%,28rem);text-align:left;}
+.practice-complete-materials>summary,.practice-complete-other>summary{min-height:44px;display:flex;align-items:center;cursor:pointer;padding:8px 12px;border:1px solid var(--ui-control-border,var(--border));border-radius:10px;color:var(--ui-text,var(--foreground));background:var(--ui-surface,var(--card));}
+.practice-complete-materials>summary::after,.practice-complete-other>summary::after{content:'⌄';margin-left:auto;}
+.practice-complete-materials[open]>summary::after,.practice-complete-other[open]>summary::after{transform:rotate(180deg);}
+.practice-complete-materials>summary:focus-visible,.practice-complete-other>summary:focus-visible{outline:2px solid var(--ui-focus,var(--ring));outline-offset:2px;}
+.practice-complete-materials .practice-continuation,.practice-complete-other .practice-continuation{margin:8px 0;}
+@media(max-height:520px){body[data-ui-theme] .practice-dialog.practice-dialog[data-practice-kind="reading"]{overflow-y:auto;}.practice-dialog[data-practice-kind="reading"] .question-scroll{flex:1 0 auto;max-height:50dvh;}.practice-dialog[data-practice-kind="reading"] .session-complete{flex:1 0 auto;max-height:65dvh;}}
+.capacity-reading .practice-config{display:flex;flex-wrap:wrap;gap:12px;}
+.capacity-reading .field{min-width:0;}
+.capacity-reading select{max-width:100%;}
+.capacity-reading-groups{padding-inline-start:1.6rem;list-style:decimal;}
+.capacity-reading-groups li{overflow-wrap:anywhere;margin-block:.25rem;}

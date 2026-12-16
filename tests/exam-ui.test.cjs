@@ -27,10 +27,12 @@ function load(file, imports, globals = {}) {
 const model = load(path.join(engineRoot, 'lib/exam-model.ts'), {});
 const ui = load(path.join(root, 'lib/exam-ui.ts'), {'@/lib/exam-model': model});
 const dialog = new Proxy({}, {get: (_, name) => name});
+const presentation=require('./helpers/exam-presentation-imports.cjs')(root,load,React,runtime);
 const component = load(path.join(root, 'app/learn/mock-exam.tsx'), {
   react: React, 'react/jsx-runtime': runtime, 'lucide-react': dialog, '@/components/ui/dialog': dialog,
-  '@/lib/native-host': {}, '@/lib/exam-model': model, '@/lib/exam-storage': {},
+  '@/lib/exam-remedy': {}, '@/lib/native-host': {}, '@/lib/exam-model': model, '@/lib/exam-storage': {},
   '@/lib/exam-ui': ui, './mock-exam.css': {}, './mock-polished.css': {}, './exam-library': {},
+  ...presentation,
 });
 const attempt = () => ({status:'listening', startedAt:1000, lastObservedAt:1100, listeningDeadline:2701000, readingDeadline:7201000});
 const deferred = () => {let resolve, reject; const promise = new Promise((yes, no) => {resolve = yes; reject = no;}); return {promise, resolve, reject};};
@@ -172,6 +174,14 @@ test('stalled image decode is bounded by a deadline', async () => {
   const result = ui.verifyExamImage('blob:stalled', controller.signal, {createImage:() => image, timeoutMs:5});
   await assert.rejects(result, /超时/); assert.equal(image.removed, true);
 });
+test('listening letter placeholders have one visible and accessible letter',()=>{
+  const html=renderQuestion({question:{...question,part:2,choices:['A','B','C']},submitted:true,selected:0});
+  for(const letter of ['A','B','C']){
+    assert.match(html,new RegExp('<b lang="en">'+letter+'</b>'));
+    assert.doesNotMatch(html,new RegExp('<span lang="en">'+letter+'(?:<|$)'));
+  }
+  assert.match(html,/你的答案 · 回答错误/);assert.match(html,/正确答案 C/);
+});
 test('active QuestionBody never renders a supplied answer or explanation', () => {
   const html = renderQuestion({submitted:false, selected:0});
   assert.doesNotMatch(html, /SECRET_EXPLANATION|正确答案|交卷后解析/);
@@ -180,7 +190,35 @@ test('active QuestionBody never renders a supplied answer or explanation', () =>
 test('submitted QuestionBody reveals answer only then and disables edits', () => {
   const html = renderQuestion({submitted:true, selected:0});
   assert.match(html, /SECRET_EXPLANATION/); assert.match(html, /正确答案 C/);
+  assert.match(html, /本次原答案 A/);
   assert.match(html, /fieldset[^>]*disabled/); assert.doesNotMatch(html, /清除此题答案/);
+});
+test('review filters classify real original answers and omissions without changing exam facts',()=>{
+  const questions=[
+    {...question,number:171,part:7,groupId:'shared',answer:0},
+    {...question,number:172,part:7,groupId:'shared',answer:1},
+    {...question,number:173,part:7,groupId:'shared',answer:2},
+    {...question,number:174,part:7,groupId:'shared',answer:3},
+    {...question,number:111,part:5,groupId:'other',answer:0},
+  ];
+  const saved={status:'submitted',answers:{171:{choice:0},172:{choice:0},173:{choice:1},111:{choice:0}}};
+  const snapshot=JSON.stringify({questions,saved}),props={questions,attempt:saved,part:7,current:171,onPart(){},onKind(){},onSelect(){}};
+  const all=renderToStaticMarkup(React.createElement(component.ReviewNavigator,{...props,kind:'all'}));
+  assert.match(all,/当前 4 题/);assert.match(all,/第 171 题，答对/);assert.match(all,/第 172 题，答错/);assert.match(all,/第 174 题，漏答/);assert.doesNotMatch(all,/第 111 题/);
+  const wrong=renderToStaticMarkup(React.createElement(component.ReviewNavigator,{...props,kind:'wrong'}));
+  assert.match(wrong,/当前 2 题/);assert.match(wrong,/第 172 题，答错/);assert.match(wrong,/第 173 题，答错/);assert.doesNotMatch(wrong,/第 174 题/);
+  const missing=renderToStaticMarkup(React.createElement(component.ReviewNavigator,{...props,kind:'unanswered'}));assert.match(missing,/当前 1 题/);assert.match(missing,/第 174 题，漏答/);
+  const none=renderToStaticMarkup(React.createElement(component.ReviewNavigator,{...props,part:5,kind:'wrong'}));assert.match(none,/没有符合条件的题目/);
+  const {answer:_,...noAnswer}=questions[1];assert.equal(component.reviewQuestionStatus(noAnswer,saved),'unavailable');
+  const unverified=renderToStaticMarkup(React.createElement(component.ReviewNavigator,{...props,questions:[noAnswer],kind:'wrong'}));assert.match(unverified,/没有符合条件的题目/);
+  const running=renderToStaticMarkup(React.createElement(component.ReviewNavigator,{...props,attempt:{...saved,status:'reading'},kind:'all'}));assert.equal(running,'');
+  assert.equal(JSON.stringify({questions,saved}),snapshot);
+});
+test('review preserves full group material and states an unanswered original choice',()=>{
+ const group={id:'shared',part:7,questionNumbers:[171,172,173,174],passages:['First original passage','Second original passage'],imageIds:[]};
+ const original={...question,number:174,part:7,groupId:'shared',answer:3};
+ const html=renderToStaticMarkup(React.createElement(component.ExamPaper,{question:original,group,urls:{},submitted:true,disabled:false,previousAvailable:true,nextAvailable:true,onAnswer(){},onSelect(){},onReturnReview(){},onImage(){},onImageError(){}}));
+ assert.match(html,/First original passage/);assert.match(html,/Second original passage/);assert.match(html,/本次未答/);assert.match(html,/返回复盘筛选/);assert.match(html,/正确答案 D/);
 });
 test('imported HTML remains escaped text in prompt, options, and explanation', () => {
   const malicious = {...question, prompt:'<script>bad()</script>', choices:['<img onerror=bad()>','b','c','d'], explanation:'<iframe src="evil">'};
@@ -257,8 +295,9 @@ function audioHarness(initial = {}) {
   };
   const document = {hidden:false, addEventListener:(n,f)=>listeners.set(n,f),removeEventListener:n=>listeners.delete(n)};
   const mod=load(path.join(root,'app/learn/mock-exam.tsx'), {
+    ...presentation,
     react:hooks,'react/jsx-runtime':runtime,'lucide-react':dialog,'@/components/ui/dialog':dialog,
-    '@/lib/learning-access':{useLearningAccess:()=>initial.learningAccess??(()=>true)},
+    '@/lib/exam-remedy':{}, '@/lib/learning-access':{useLearningAccess:()=>initial.learningAccess??(()=>true)},
     '@/lib/native-host':{isNativeForeground:()=>true,subscribeNativeState:()=>()=>{}},
     '@/lib/exam-model':model,'@/lib/exam-storage':{},'@/lib/exam-ui':ui,'./mock-exam.css':{},'./mock-polished.css':{},'./exam-library':{},
   },{document});

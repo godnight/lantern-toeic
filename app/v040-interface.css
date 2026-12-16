@@ -88,6 +88,9 @@ body[data-ui-theme=night] .v040-word-action>.v040-word-task,body[data-ui-theme=s
 .v040-about-facts dt{color:var(--ui-text-secondary);flex-shrink:0}
 .v040-about-facts dd{margin:0;text-align:right;overflow-wrap:anywhere;min-width:0}
 .v040-about-card .v040-about-note{margin-top:18px}
+.v040-native-update button{min-height:44px;min-width:88px;padding:8px 12px;border:1px solid var(--ui-divider);border-radius:8px;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.v040-native-update button:disabled{cursor:wait;opacity:.65}
+.v040-native-update p{margin:6px 0 0;font-size:12px;line-height:1.5}
 body[data-ui-theme] .v040-dialog [data-slot=dialog-close]{display:flex;align-items:center;justify-content:center;width:44px;min-width:44px;height:44px;min-height:44px;top:10px;right:10px}
 body[data-ui-theme] .v040-dialog [data-slot=dialog-header]{padding-right:36px;text-align:left}
 body[data-ui-theme] .v040-dialog :is(button,a){min-width:44px;min-height:44px}

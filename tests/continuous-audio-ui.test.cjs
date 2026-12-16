@@ -28,10 +28,10 @@ function environment(){
  }
  document.createElement=tag=>{assert.equal(tag,'audio');return new Audio(nextAudio.shift()||{});};
  class FixtureDate extends Date{static now(){return 1700000000000+clock;}}
- const globals={window,document,Date:FixtureDate,performance:{now:()=>clock},SpeechSynthesisUtterance:class{constructor(text){this.text=text;}}};
- const lesson=load('lib/lesson-audio.ts',{},globals),explicit=load('lib/explicit-bundled-playback.ts',{'./lesson-audio':lesson},globals),canonical=load('lib/domain-command.ts'),training=load('lib/practice-training.ts',{'./domain-command':canonical}),model=load('lib/study-model.ts');
+ const globals={window,document,Date:FixtureDate,AbortController,performance:{now:()=>clock},SpeechSynthesisUtterance:class{constructor(text){this.text=text;}}};
+ const lesson=load('lib/lesson-audio.ts',{},globals),failure=load('lib/natural-audio-failure.ts'),explicit=load('lib/explicit-bundled-playback.ts',{'./lesson-audio':lesson},globals),canonical=load('lib/domain-command.ts'),training=load('lib/practice-training.ts',{'./domain-command':canonical}),model=load('lib/study-model.ts');
  let active;const react={useState:x=>active.useState(x),useRef:x=>active.useRef(x),useEffect:(fn,deps)=>active.useEffect(fn,deps)};
- const jsx=(type,props,key)=>({type,props,key}),stubs=new Proxy({},{get:(_,key)=>String(key)}),imports={react,'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':stubs,sonner:{toast:{error(message){toasts.push(message);}}},'@/lib/domain-command':canonical,'@/lib/practice-training':training,'@/lib/study-model':model,'./use-practice-training':{},'@/lib/lesson-audio':lesson,'@/lib/explicit-bundled-playback':explicit,'@/lib/native-host':{subscribeNativeState(fn){nativeListeners.add(fn);return()=>nativeListeners.delete(fn);},registerNativeBack:()=>()=>{}}};
+ const jsx=(type,props,key)=>({type,props,key}),stubs=new Proxy({},{get:(_,key)=>String(key)}),imports={react,'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':stubs,sonner:{toast:{error(message){toasts.push(message);}}},'@/lib/domain-command':canonical,'@/lib/practice-training':training,'@/lib/study-model':model,'./use-practice-training':{},'@/lib/lesson-audio':lesson,'@/lib/natural-audio-failure':failure,'@/lib/explicit-bundled-playback':explicit,'@/lib/native-host':{subscribeNativeState(fn){nativeListeners.add(fn);return()=>nativeListeners.delete(fn);},registerNativeBack:()=>()=>{}}};
  for(const name of ['dialog','tabs','radio-group','select','progress'])imports['@/components/ui/'+name]=stubs;
  const SpeechPlayer=load('app/learn/practice.tsx',imports,globals).SpeechPlayer;
  function player(props){
@@ -41,10 +41,78 @@ function environment(){
   const click=(restart=false)=>{const buttons=nodes(tree,n=>n.type==='button'),b=restart?buttons.find(n=>/^从头播放 /.test(n.props['aria-label']||'')):buttons[0];assert.ok(b,restart?'Explicit replay button':'Play/pause button');b.props.onClick();render();};
   render();return {props,host,audios:history,get audio(){return history.at(-1);},get tree(){return tree;},render,click,update(next,options){Object.assign(props,next);render(options);render();},flushDeferredCleanup(){for(const fn of deferred.splice(0))fn();},close(){if(closed)return;for(const n of nodes(tree,n=>n.type==='span'&&n.props?.ref))n.props.ref.current=null;for(const s of slots)s?.cleanup?.();for(const fn of deferred.splice(0))fn();closed=true;}};
  }
- return {lesson,player,window,document,media,toasts,utterances,nativeListeners,queueAudio:options=>nextAudio.push(options),advance:milliseconds=>clock+=milliseconds,native(active){for(const fn of [...nativeListeners])fn(active);}};
+ return {lesson,failure,player,window,document,media,toasts,utterances,nativeListeners,queueAudio:options=>nextAudio.push(options),advance:milliseconds=>clock+=milliseconds,native(active){for(const fn of [...nativeListeners])fn(active);}};
 }
 async function confirm(p){await tick();assert(p.audio,'Explicit action creates media');p.audio.sustain();p.render();}
 function lateEvents(audio,queued){for(const type of ['seeked','playing','timeupdate','ended','error']){audio.dispatchEvent(new Event(type));for(const fn of queued.get(type)||[])typeof fn==='function'?fn.call(audio,new Event(type)):fn.handleEvent(new Event(type));}}
+
+test('fixed word-card audio labels retain the actual play, pause and failure controls',async()=>{
+ for(const [mode,buttonText,prompt] of [['word','听单词','单词发音提示'],['example','听例句','例句发音提示']]){
+  const e=environment();e.lesson.installBundledLessonAudio([{text:'Card audio.',file:FILE}]);
+  const p=e.player({text:'Card audio.',mode,buttonText,renderFeedback:feedback=>feedback});
+  const button=()=>nodes(p.tree,n=>n.type==='button')[0];
+  try{
+   assert.equal(textOf(button()),buttonText);assert.match(button().props['aria-label'],/^播放 /);
+   p.click();await confirm(p);assert.equal(textOf(button()),buttonText);assert.match(button().props['aria-label'],/^暂停 /);assert.equal(p.audio.plays,1);
+   p.click();await tick();p.render();assert.equal(p.audio.paused,true);assert.equal(textOf(button()),buttonText);
+   p.click();await confirm(p);p.audio.error={code:3};p.audio.dispatchEvent(new Event('error'));await tick();p.render();
+   assert.equal(nodes(p.tree,n=>n.props?.role==='region')[0].props['aria-label'],prompt);
+   assert.equal(textOf(button()),buttonText);assert.ok(nodes(p.tree,n=>n.props?.role==='alert').length);
+  }finally{p.close();}
+ }
+});
+
+test('practice availability reports real media errors and only clears after current playback confirms',async()=>{
+ const e=environment(),events=[];e.lesson.installBundledLessonAudio([{text:'Availability.',file:FILE}]);const p=e.player({text:'Availability.',availabilityScope:'owner-a/session-a',onAvailability:value=>events.push(value)});
+ try{
+  assert.equal(events.at(-1).state,'observe');p.click();await tick();p.render();const old=p.audio,queued=old.queuedListeners();old.error={code:3};old.dispatchEvent(new Event('error'));await tick();p.render();assert.equal(events.at(-1).state,'failed');
+  p.click();await tick();p.render();assert.equal(events.at(-1).state,'retrying');const before=events.length;lateEvents(old,queued);assert.equal(events.length,before,'retired media cannot clear or replace the live lease');p.audio.sustain();p.render();assert.equal(events.at(-1).state,'ready');
+  const priorScopeAudio=p.audio,priorScopeCallbacks=priorScopeAudio.queuedListeners();p.update({availabilityScope:'owner-b/session-b'});assert.equal(events.at(-1).state,'observe');assert.notEqual(events.at(-1).generation,events[0].generation);const afterScope=events.length;priorScopeAudio.error={code:3};lateEvents(priorScopeAudio,priorScopeCallbacks);assert.equal(events.length,afterScope,'old owner cannot publish late errors into the new scope');
+ }finally{p.close();}
+});
+
+test('non-media play failures do not report an unavailable practice resource',async()=>{
+ const e=environment(),events=[];e.lesson.installBundledLessonAudio([{text:'Permission.',file:FILE}]);e.queueAudio({rejectPlay:true});const p=e.player({text:'Permission.',onAvailability:value=>events.push(value)});
+ try{p.click();await tick();p.render();assert.ok(nodes(p.tree,n=>n.props?.role==='alert').length);assert.equal(events.some(value=>value.state==='failed'),false);}finally{p.close();}
+});
+
+test('only typed natural-resource preparation failure marks the audio unavailable',async()=>{
+ for(const unavailable of [true,false]){
+  const e=environment(),events=[];e.lesson.naturalLessonDescriptor=()=>({url:'/natural/source.mp3',sourceId:'natural:fixture'});
+  let calls=0;const stub=async()=>{calls++;throw unavailable?new e.failure.NaturalAudioUnavailableError('unavailable'):new Error('cancelled or invalidated');};e.lesson.naturalAudioRegistry.prepare=stub;assert.equal(e.lesson.naturalAudioRegistry.prepare,stub);
+  const p=e.player({text:'Natural.',naturalOnly:true,onAvailability:value=>events.push(value)});
+  try{p.click();await tick();p.render();assert.equal(calls,1);assert.equal(events.some(value=>value.state==='failed'),unavailable,JSON.stringify(events));}finally{p.close();}
+ }
+});
+
+test('registering an actual audio source changes the observed identity and reports its failure',async()=>{
+ const e=environment(),events=[];const p=e.player({text:'Late source.',onAvailability:value=>events.push(value)});
+ try{
+  assert.match(events.at(-1).sourceId,/^missing:/);e.lesson.installBundledLessonAudio([{text:'Late source.',file:FILE}]);p.update({});
+  assert.equal(events.at(-1).sourceId,sourceId(FILE));assert.equal(events.at(-1).state,'observe');p.click();await tick();p.render();p.audio.error={code:2};p.audio.dispatchEvent(new Event('error'));await tick();p.render();
+  assert.equal(events.at(-1).sourceId,sourceId(FILE));assert.equal(events.at(-1).state,'failed');
+ }finally{p.close();}
+});
+
+test('a terminal catalog failure blocks only a missing required source until a recovered source really plays',async()=>{
+ const e=environment(),events=[];let phase='error',retries=0;e.lesson.productLessonAudioState=()=>({phase});e.lesson.retryProductLessonAudio=async()=>{retries++;phase='loading';};
+ const p=e.player({text:'Catalog source.',onAvailability:value=>events.push(value)});
+ try{
+  assert.equal(events.at(-1).state,'catalog-failed');const retry=nodes(p.tree,n=>n.type==='button'&&textOf(n)==='重试准备音频')[0];assert.ok(retry);retry.props.onClick();assert.equal(retries,1);assert.equal(events.at(-1).state,'catalog-retrying');
+  e.lesson.installBundledLessonAudio([{text:'Catalog source.',file:FILE}]);phase='ready';p.update({});assert.equal(events.at(-1).state,'observe','metadata availability alone is not playback confirmation');
+  p.click();await confirm(p);assert.equal(events.at(-1).state,'ready');
+ }finally{p.close();}
+});
+
+test('unknown/loading catalogs and unrelated errors do not mark an available source failed',()=>{
+ for(const phase of ['idle','loading','error']){
+  const e=environment(),events=[];e.lesson.productLessonAudioState=()=>({phase});e.lesson.installBundledLessonAudio([{text:'Available despite catalog.',file:FILE}]);
+  const p=e.player({text:'Available despite catalog.',onAvailability:value=>events.push(value)});try{assert.equal(events.some(value=>value.state==='catalog-failed'),false,phase);}finally{p.close();}
+ }
+ for(const phase of ['idle','loading']){
+  const e=environment(),events=[];e.lesson.productLessonAudioState=()=>({phase});const p=e.player({text:'Not yet loaded.',onAvailability:value=>events.push(value)});try{assert.equal(events.some(value=>value.state==='catalog-failed'),false,phase);}finally{p.close();}
+ }
+});
 
 test('only the latest confirmed bundled sentence captures on global stop; old mounted players cannot overwrite it',async()=>{
  const e=environment(),events=[];const one=e.player({text:'First.',trackId:'sentence:0',onCheckpoint:v=>events.push(v.trackId)}),two=e.player({text:'Second.',trackId:'sentence:1',onCheckpoint:v=>events.push(v.trackId)});

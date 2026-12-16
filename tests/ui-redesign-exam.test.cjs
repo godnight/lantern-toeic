@@ -100,6 +100,8 @@ const ui=load(path.join(siteRoot,'lib/exam-ui.ts'),{'@/lib/exam-model':model});
 const dialog=new Proxy({},{get:(_,name)=>name});
 const componentPath=path.join(sourceRoot,'app/learn/mock-exam.tsx');
 const imports={react:React,'react/jsx-runtime':runtime,'lucide-react':icons,'@/components/ui/dialog':dialog,
+  ...require('./helpers/exam-presentation-imports.cjs')(sourceRoot,load,React,runtime),
+  '@/lib/exam-remedy':require('./helpers/actual-source-loader.cjs').createSourceLoader({root:sourceRoot}).load('lib/exam-remedy.ts'),
   '@/lib/native-host':{},'@/lib/exam-model':model,'@/lib/exam-storage':{},'@/lib/exam-ui':ui,'./exam-library':{},'./mock-polished.css':{}};
 const component=load(componentPath,imports);
 const synthetic=require(path.join(siteRoot,'tests/fixtures/synthetic-exam.cjs'));
@@ -219,6 +221,7 @@ function ownerHarness(control) {
   const same=(a,b)=>a&&b&&a.length===b.length&&a.every((value,i)=>Object.is(value,b[i]));
   let slots=[],cursor=0,effects=[],dirty=false,tree,dead=false,lateWrites=0,back,tick,closed=0;const frames=[],focuses=[],scrolls=[],queries=[];
   const hooks={useRef(value){const i=cursor++;if(!(i in slots))slots[i]={current:value};return slots[i];},
+    useMemo(create,deps){const i=cursor++,old=slots[i];if(!old||!same(old.deps,deps))slots[i]={deps,value:create()};return slots[i].value;},
     useState(value){const i=cursor++;if(!(i in slots))slots[i]=typeof value==='function'?value():value;return [slots[i],next=>{if(dead){lateWrites++;return;}const value=typeof next==='function'?next(slots[i]):next;if(!Object.is(value,slots[i])){slots[i]=value;dirty=true;}}];},
     useEffect(fn,deps){const i=cursor++,old=slots[i];if(!old||!same(old.deps,deps))effects.push(()=>{old?.cleanup?.();slots[i]={deps,cleanup:fn()};});},
     useCallback(fn,deps){const i=cursor++,old=slots[i];if(!old||!same(old.deps,deps))slots[i]={deps,fn};return slots[i].fn;}};
@@ -229,14 +232,14 @@ function ownerHarness(control) {
       const number=Number(selector.match(/第 (\d+) 题/)?.[1]);const paper=nodes(tree).find(node=>node.type===mod.ExamPaper),result=nodes(tree).find(node=>node.type===mod.Results);
       queries.push({number,attemptId:result?.props.attempt.id});if(paper?.props.question.number!==number)return null;
       return {scrollIntoView(options){scrolls.push({number,options,attemptId:result?.props.attempt.id});},focus(options){focuses.push({number,options,attemptId:result?.props.attempt.id});}};
-    }},requestAnimationFrame:callback=>{frames.push(callback);return frames.length;},Date:ClockDate,setInterval:handler=>{tick=handler;return 1;},clearInterval(){}});
+    },addEventListener(){},removeEventListener(){}},window:{scrollY:0,scrollTo(){},scrollBy(){}},requestAnimationFrame:callback=>{frames.push(callback);return frames.length;},cancelAnimationFrame(){},Date:ClockDate,setInterval:handler=>{tick=handler;return 1;},clearInterval(){}});
   const outer=mod.default({ownerId:control.repo.ownerId,onClose:()=>closed++}),Owner=outer.type;
   function render(){let count=0;do{assert.ok(++count<35,'Owner did not settle');dirty=false;cursor=0;effects=[];tree=Owner(outer.props);effects.forEach(fn=>fn());}while(dirty);return tree;}
-  function textOf(node){if(node==null||typeof node==='boolean')return '';if(Array.isArray(node))return node.map(textOf).join('');if(typeof node!=='object')return String(node);if(node.type==='Dialog'&&!node.props.open)return '';if([mod.QuestionBody,mod.ExamPaper,mod.Results].includes(node.type))return textOf(node.type(node.props));return textOf(node.props?.children);}
-  function nodes(node){if(!node||typeof node!=='object')return [];if(Array.isArray(node))return node.flatMap(nodes);if(node.type==='Dialog'&&!node.props.open)return [];if([mod.QuestionBody,mod.ExamPaper,mod.Results].includes(node.type))return [node,...nodes(node.type(node.props))];return [node,...React.Children.toArray(node.props?.children).flatMap(nodes)];}
+  function textOf(node){if(node==null||typeof node==='boolean')return '';if(Array.isArray(node))return node.map(textOf).join('');if(typeof node!=='object')return String(node);if(node.type==='Dialog'&&!node.props.open)return '';if([mod.QuestionBody,mod.ExamPaper,mod.Results,mod.ReviewNavigator].includes(node.type))return textOf(node.type(node.props));return textOf(node.props?.children);}
+  function nodes(node){if(!node||typeof node!=='object')return [];if(Array.isArray(node))return node.flatMap(nodes);if(node.type==='Dialog'&&!node.props.open)return [];if([mod.QuestionBody,mod.ExamPaper,mod.Results,mod.ReviewNavigator].includes(node.type))return [node,...nodes(node.type(node.props))];return [node,...React.Children.toArray(node.props?.children).flatMap(nodes)];}
   async function drain(){for(let i=0;i<28;i++){await Promise.resolve();render();}}
   const h={mod,render,drain,focuses,scrolls,queries,get pendingFrames(){return frames.length;},paint(){if(!dead)render();const batch=frames.splice(0);batch.forEach(fn=>fn());if(!dead)render();},get tree(){return tree;},get text(){return textOf(tree);},get closed(){return closed;},get lateWrites(){return lateWrites;},find:predicate=>nodes(tree).find(predicate),all:predicate=>nodes(tree).filter(predicate),
-    async click(label){const button=nodes(tree).find(n=>n.type==='button'&&textOf(n)===label);assert.ok(button,`Missing button: ${label}`);assert.notEqual(button.props.disabled,true,`Disabled: ${label}`);button.props.onClick();await drain();},
+    async click(label){const button=nodes(tree).find(n=>n.type==='button'&&textOf(n)===label);assert.ok(button,`Missing button: ${label}`);assert.notEqual(button.props.disabled,true,`Disabled: ${label}`);button.props.onClick({currentTarget:{isConnected:true,focus(){},getAttribute:name=>button.props[name]}});await drain();},
     async choose(number,index){const inputs=nodes(tree).filter(n=>n.type==='input'&&n.props.name===`exam-answer-${number}`);assert.ok(inputs[index]);inputs[index].props.onChange();await drain();},
     async back(){assert.ok(back);back();await drain();},async tick(){tick();await drain();},unmount(){slots.forEach(slot=>slot?.cleanup?.());dead=true;}};
   render();return h;
@@ -259,7 +262,7 @@ test('actual owner: unsaved later selection is excluded from submission and orig
   await view.click('提交整卷');assert.match(view.text,/仅按原已保存选项 A 交卷/);
   await view.click('确认交卷');assert.equal(control.row.attempt.status,'submitted');
   // Submitted review initially opens LC question 1; choose the original RC question using the all-Part card.
-  const originalQuestion=view.find(n=>n.type==='button'&&n.props['aria-label']?.startsWith('第 101 题，'));assert.ok(originalQuestion);originalQuestion.props.onClick();await view.drain();assert.equal(control.row.attempt.answers[101].choice,0);
+  const originalQuestion=view.find(n=>n.type==='button'&&n.props['aria-label']==='第 101 题，答错');assert.ok(originalQuestion);originalQuestion.props.onClick({currentTarget:{isConnected:false,getBoundingClientRect:()=>({top:0})}});await view.drain();assert.equal(control.row.attempt.answers[101].choice,0);
   assert.match(view.text,/回答错误 · 正确答案 B/);const radios=view.all(n=>n.type==='input'&&n.props.name==='exam-answer-101');assert.equal(radios[0].props.checked,true);assert.equal(radios[1].props.checked,false);
   assert.doesNotMatch(view.text,/已选 B · 待保存/);view.unmount();
 });
@@ -320,7 +323,7 @@ test('actual owner: one keyed audio element remains under the same parent across
   view.unmount();
 });
 
-async function focusCard(view,number){const button=view.find(node=>node.type==='button'&&node.props['aria-label']?.startsWith(`第 ${number} 题，`));assert.ok(button);assert.notEqual(button.props.disabled,true);button.props.onClick();await view.drain();}
+async function focusCard(view,number){const button=view.find(node=>node.type==='button'&&node.props['aria-label']?.startsWith(`第 ${number} 题，`));assert.ok(button);assert.notEqual(button.props.disabled,true);button.props.onClick({currentTarget:{isConnected:false,getBoundingClientRect:()=>({top:0})}});await view.drain();}
 const focusPlain=value=>JSON.parse(JSON.stringify(value)); // Compare JSON data, not VM realm prototypes.
 
 test('actual owner: answer-card navigation focuses the saved question after paint; ordinary next keeps material position',async()=>{

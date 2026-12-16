@@ -16,8 +16,9 @@ function visibleText(node){
  return visibleText(node.props?.children);
 }
 function memory(){const map=new Map();return {map,getItem:key=>map.get(key)??null,setItem:(key,value)=>map.set(key,value),removeItem:key=>map.delete(key)};}
-function fixture(file,initial){
+function fixture(file,initial,seedStorage={}){
  let cursor=0,dirty=true,tree,props=initial,backHandler;const slots=[],pending=[],events=new Map(),local=memory(),session=memory(),scrolls=[],libraryActive=[];
+ for(const [key,value] of Object.entries(seedStorage))local.setItem(key,value);
  const window={localStorage:local,sessionStorage:session,scrollY:0,scrollTo(value){this.scrollY=value.top;scrolls.push(value.top);},addEventListener(name,fn){const set=events.get(name)??new Set();set.add(fn);events.set(name,set);},removeEventListener(name,fn){events.get(name)?.delete(fn);}};
  const same=(a,b)=>a&&b&&a.length===b.length&&a.every((value,i)=>Object.is(value,b[i]));
  const react={useState(value){const i=cursor++;if(!(i in slots))slots[i]=typeof value==='function'?value():value;return [slots[i],value=>{slots[i]=typeof value==='function'?value(slots[i]):value;dirty=true;}];},useRef(value){const i=cursor++;if(!(i in slots))slots[i]={current:value};return slots[i];},useMemo(fn,deps){const i=cursor++;if(!slots[i]||!same(slots[i].deps,deps))slots[i]={deps,value:fn()};return slots[i].value;},useEffect(fn,deps){const i=cursor++;if(!slots[i]||!same(slots[i].deps,deps)){const prior=slots[i];slots[i]={deps,work:fn};pending.push(()=>{prior?.cleanup?.();slots[i].cleanup=fn();});}}};react.useLayoutEffect=react.useEffect;
@@ -79,6 +80,36 @@ test('directory source remembers same-owner query/category/scroll and does not c
   const state=h.loader.load('lib/discovery-return.ts').readDiscoveryReturn(A,h.session);assert.equal(state.category,'article');assert.equal(state.query,'Jobs');assert.equal(state.scroll,412);
   assert.equal(nodes(h.tree,node=>node.type==='video'||node.type==='audio'||node.type==='iframe').length,0);
  }finally{h.unmount();}
+});
+
+test('reviewed Bilibili entry uses the existing owner-scoped external return without recording a study event',()=>{
+ const access=()=>true,h=fixture('app/learn/discovery-view.tsx',{owner:A,canAccess:access,library:null});
+ try{h.window.scrollY=438;const child=h.find(node=>typeof node.type==='function'&&node.type.name==='BilibiliDirectory');const id='bili-425631323334353637383930-2';assert.equal(child.props.onBeforeExternal({id}),true);const state=h.loader.load('lib/discovery-return.ts').readDiscoveryReturn(A,h.session);assert.equal(state.entryId,id);assert.equal(state.entryControl,'source');assert.equal(state.scroll,438);assert([...h.session.map.keys()].every(key=>key.startsWith('lantern-discovery-return-v1:')));}finally{h.unmount();}
+});
+test('a retained Bilibili favorite avoids a false overall empty message and old owner counts cannot override the current account',()=>{
+ const access=()=>true,h=fixture('app/learn/discovery-view.tsx',{owner:A,canAccess:access,library:null});
+ try{h.click(node=>node.props?.['aria-label']==='我的收藏');let child=h.find(node=>typeof node.type==='function'&&node.type.name==='BilibiliDirectory');const oldCount=child.props.onSavedCount;
+  child.props.onSavedCount(1);h.render();assert.doesNotMatch(text(h.tree),/还没有收藏。看到喜欢的内容/);
+  h.update({owner:B,canAccess:()=>true});h.click(node=>node.props?.['aria-label']==='我的收藏');child=h.find(node=>typeof node.type==='function'&&node.type.name==='BilibiliDirectory');child.props.onSavedCount(0);h.render();assert.match(text(h.tree),/还没有收藏。看到喜欢的内容/);
+  oldCount(1);h.render();assert.match(text(h.tree),/还没有收藏。看到喜欢的内容/);
+ }finally{h.unmount();}
+});
+test('article filter recognises a retained Bilibili favorite, including a directly restored view',()=>{
+ const key='lantern-discovery-bilibili-v1:'+JSON.stringify(A),bytes=JSON.stringify({kind:'lantern-bilibili-discovery',schemaVersion:1,owner:A,category:'toeic',topic:'all',recent:[],current:{},favorites:[{id:'bili-425631323334353637383930-2',title:'合成已失效收藏',publisher:'合成作者',origin:'合成来源'}]}),access=()=>true;
+ const h=fixture('app/learn/discovery-view.tsx',{owner:A,canAccess:access,library:null},{[key]:bytes});
+ try{h.click(node=>node.props?.['aria-label']==='我的收藏');h.click(kind('article'));assert.match(text(h.tree),/当前筛选暂无内容/);assert.doesNotMatch(text(h.tree),/还没有收藏。看到喜欢的内容/);assert.equal(nodes(h.tree,node=>node.type==='button'&&text(node)==='查看全部内容').length,0);assert.equal(h.find(kind('article')).props['aria-pressed'],true);assert.equal(h.find(node=>node.props?.['aria-label']==='我的收藏').props['aria-pressed'],true);assert.equal(h.local.getItem(key),bytes);
+  h.click(kind('all'));const child=h.find(node=>typeof node.type==='function'&&node.type.name==='BilibiliDirectory');assert.equal(child.props.savedOnly,true);assert.equal(h.local.getItem(key),bytes);
+  h.update({owner:B,canAccess:()=>true});h.click(node=>node.props?.['aria-label']==='我的收藏');h.click(kind('article'));assert.match(text(h.tree),/还没有收藏。看到喜欢的内容/);assert.equal(h.local.getItem(key),bytes);
+ }finally{h.unmount();}
+ const restored=fixture('app/learn/discovery-view.tsx',{owner:A,canAccess:access,library:null,initialNativeView:{category:'article',query:'',savedOnly:true}},{[key]:bytes});
+ try{assert.match(text(restored.tree),/当前筛选暂无内容/);assert.doesNotMatch(text(restored.tree),/还没有收藏。看到喜欢的内容/);}finally{restored.unmount();}
+});
+test('an actually empty collection keeps the original empty message under article filter',()=>{
+ const h=fixture('app/learn/discovery-view.tsx',{owner:A,canAccess:()=>true,library:null});try{h.click(node=>node.props?.['aria-label']==='我的收藏');h.click(kind('article'));assert.match(text(h.tree),/还没有收藏。看到喜欢的内容/);}finally{h.unmount();}
+});
+test('unreadable Bilibili favorites are not reported as an empty collection in article filter',()=>{
+ const key='lantern-discovery-bilibili-v1:'+JSON.stringify(A),bytes='{"schemaVersion":999,"unrecognised":"keep"}',h=fixture('app/learn/discovery-view.tsx',{owner:A,canAccess:()=>true,library:null,initialNativeView:{category:'article',query:'',savedOnly:true}},{[key]:bytes});
+ try{assert.match(text(h.tree),/B站收藏暂时无法读取/);assert.doesNotMatch(text(h.tree),/还没有收藏。看到喜欢的内容/);assert.equal(h.local.getItem(key),bytes);}finally{h.unmount();}
 });
 
 test('legacy resource external return restores validated detail/list state and notifies before both external links',()=>{

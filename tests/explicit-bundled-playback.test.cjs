@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),path=requir
 const root=process.env.LANTERN_REVIEW_ROOT||path.resolve(__dirname,'..');
 const {createSourceLoader}=require(path.join(root,'tests/helpers/actual-source-loader.cjs'));
 function fixture(hooks={}){
- let now=0,timer=0,errors=0,confirmations=0;const timers=new Map(),audios=[],changes=[],ticks=[],confirmPoints=[];
+ let now=0,timer=0,errors=0,confirmations=0;const timers=new Map(),audios=[],changes=[],ticks=[],confirmPoints=[],failures=[];
  const sandbox={Map,Error,console:{info(){}},performance:{now:()=>now},setTimeout(fn,delay){timers.set(++timer,{fn,at:now+delay});return timer;},clearTimeout(id){timers.delete(id);}};
  const source=createSourceLoader({root,globals:sandbox});
  const inner=source.load('lib/lesson-audio.ts'),wrapper=source.load('lib/explicit-bundled-playback.ts');
@@ -26,8 +26,8 @@ function fixture(hooks={}){
   late(type){for(const handler of this.history.get(type)||[])handler.call(this,new Event(type));}
  }
  let player;const factory=()=>{hooks.beforeFactory?.(audios);const audio=new Media();audios.push(audio);return audio;};
- player=wrapper.createExplicitBundledPlayback(factory,value=>{changes.push(value);hooks.changed?.(value,player);},()=>{errors++;hooks.failed?.(player);},()=>{confirmations++;confirmPoints.push(player.position());hooks.confirmed?.(player);},position=>{ticks.push(position);hooks.tick?.(position,player);});
- const h={player,audios,changes,ticks,confirmPoints,create:wrapper.createExplicitBundledPlayback,Media,
+ player=wrapper.createExplicitBundledPlayback(factory,value=>{changes.push(value);hooks.changed?.(value,player);},failure=>{errors++;failures.push(failure);hooks.failed?.(player);},()=>{confirmations++;confirmPoints.push(player.position());hooks.confirmed?.(player);},position=>{ticks.push(position);hooks.tick?.(position,player);});
+ const h={player,audios,changes,ticks,confirmPoints,failures,create:wrapper.createExplicitBundledPlayback,Media,
   get audio(){return audios.at(-1);},get errors(){return errors;},get confirmations(){return confirmations;},get pendingTimers(){return timers.size;},
   advance(ms){now+=ms;},run(ms){const until=now+ms;for(let n=0;n<1000;n++){const next=[...timers].filter(([,t])=>t.at<=until).sort((a,b)=>a[1].at-b[1].at)[0];if(!next){now=until;return;}timers.delete(next[0]);now=next[1].at;next[1].fn();}assert.fail('Unbounded timers');},
   prepare(target=8,rate=1){player.resume(rate,target);h.audio.metadata();h.audio.seek(target);return h;},
@@ -35,6 +35,24 @@ function fixture(hooks={}){
  };
  return h;
 }
+test('only confirmed media or unsupported-format failures are classified unavailable',async()=>{
+ for(const code of [1,2,3,4]){
+  const h=fixture().prepare(8);h.audio.error={code};h.audio.dispatchEvent(new Event('error'));
+  assert.equal(h.failures.length,1);assert.equal(h.failures[0].reason,'media-error');assert.equal(h.failures[0].category,code===1?'other':'unavailable');h.player.dispose();
+ }
+ for(const [name,expected] of [['NotAllowedError','other'],['AbortError','other'],['NotSupportedError','unavailable']]){
+  const h=fixture().prepare(8);h.audio.rejectPlay(Object.assign(Error('private URL must not be reported'),{name}));await Promise.resolve();
+  assert.equal(h.failures.length,1);assert.equal(h.failures[0].category,expected);assert.equal(h.failures[0].reason,'play-rejected');assert.ok(!JSON.stringify(h.failures).includes('private'));h.player.dispose();
+ }
+});
+test('a late failed or confirmed lease never changes the current resource outcome',()=>{
+ const h=fixture().prepare(8),old=h.audio;h.player.resume(1,8);old.error={code:3};old.late('error');old.late('playing');old.late('timeupdate');
+ assert.equal(h.failures.length,0);assert.equal(h.confirmations,0);h.audio.metadata();h.audio.seek(8);h.sustain();assert.equal(h.confirmations,1);assert.equal(h.failures.length,0);h.player.dispose();
+});
+test('a playback confirmation timeout is not a broken asset and pause emits no failure',()=>{
+ const timeout=fixture().prepare(8);timeout.run(10001);assert.equal(timeout.failures.length,1);assert.equal(timeout.failures[0].reason,'confirmation-timeout');assert.equal(timeout.failures[0].category,'other');timeout.player.dispose();
+ const paused=fixture().prepare(8);paused.player.pause();paused.audio.error={code:3};paused.audio.late('error');paused.run(10001);assert.equal(paused.failures.length,0);paused.player.dispose();
+});
 test('each explicit action retires the old DOM resource before exactly one factory call',()=>{
  const h=fixture({beforeFactory(audios){for(const audio of audios){assert.equal(audio.removed,true);assert.equal(audio.src,'');assert.equal(audio.steps.at(-1),'remove-node');}}});
  assert.equal(h.audios.length,0);h.prepare(9.969,.85);h.sustain();h.player.pause();assert.equal(h.audios.length,1);h.player.resume(1);assert.equal(h.audios.length,2);h.audio.metadata();h.audio.seek(h.player.position());h.sustain();h.player.stop();assert.equal(h.audios.length,2);h.player.play(1);assert.equal(h.audios.length,3);

@@ -27,8 +27,19 @@ function inside(root, path) {
 }
 
 export function renderAuthConfiguration(config, template = readFileSync(join(sourceRoot, ...configurationPath.split('/')), 'utf8')) {
-  if (config === null || typeof config !== 'object' || Array.isArray(config) ||
-      Object.keys(config).sort().join(',') !== 'apiOrigin,schemaVersion,sessionAlias' ||
+  if (config === null || typeof config !== 'object' || Array.isArray(config)) fail();
+  const practiceTrial = Object.hasOwn(config, 'practiceSync');
+  const wordTrial = Object.hasOwn(config, 'wordRatingSync');
+  const groupTrial = Object.hasOwn(config, 'practiceGroups');
+  const allowedKeys = ['apiOrigin','schemaVersion','sessionAlias'];
+  if (practiceTrial) allowedKeys.push('practiceSync');
+  if (wordTrial) allowedKeys.push('wordRatingSync');
+  if (groupTrial) allowedKeys.push('practiceGroups');
+  const expectedKeys = allowedKeys.sort().join(',');
+  if (Object.keys(config).sort().join(',') !== expectedKeys ||
+      (practiceTrial && config.practiceSync !== 'native-practice-v2') ||
+      (wordTrial && (!practiceTrial || config.wordRatingSync !== 'word-card-v1')) ||
+      (groupTrial && (!practiceTrial || config.practiceGroups !== 'practice-group-v1')) ||
       config.schemaVersion !== 1 || typeof config.apiOrigin !== 'string' ||
       typeof config.sessionAlias !== 'string') fail();
   const origin = config.apiOrigin;
@@ -44,6 +55,12 @@ export function renderAuthConfiguration(config, template = readFileSync(join(sou
     const line = new RegExp(`^export const ${name}: string = '[^'\\r\\n]*';\\r?$`, 'gm');
     if ([...result.matchAll(line)].length !== 1) fail();
     result = result.replace(line, `export const ${name}: string = '${value}';`);
+  }
+  for (const [name, enabled] of [['AUTH_PRACTICE_SYNC_TRIAL', practiceTrial], ['AUTH_WORD_RATING_TRIAL', wordTrial], ['AUTH_PRACTICE_GROUP_TRIAL', groupTrial]]) {
+    const line = new RegExp(`^export const ${name}: boolean = (true|false);\\r?$`, 'gm');
+    const matches = [...result.matchAll(line)];
+    if (matches.length !== 1 || matches[0][1] !== 'false') fail();
+    if (enabled) result = result.replace(line, `export const ${name}: boolean = true;`);
   }
   return result;
 }

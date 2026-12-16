@@ -1,4 +1,5 @@
 import { createBundledPlayback } from './lesson-audio';
+import type { BundledPlaybackFailure } from './lesson-audio';
 
 type InnerPlayback = ReturnType<typeof createBundledPlayback>;
 type AudioLease = {
@@ -14,7 +15,7 @@ type AudioLease = {
 export function createExplicitBundledPlayback(
   createAudio: () => HTMLAudioElement,
   changed: (playing: boolean) => void,
-  failed: () => void,
+  failed: (failure: BundledPlaybackFailure) => void,
   confirmed?: () => void,
   tick?: (position: number) => void
 ) {
@@ -66,13 +67,13 @@ export function createExplicitBundledPlayback(
     }
     const old = current;
     try { retire(old); } catch {
-      if (!disposed && action === generation) { changed(false); if (!disposed && action === generation) failed(); }
+      if (!disposed && action === generation) { changed(false); if (!disposed && action === generation) failed({reason:'resource-release',category:'other'}); }
       return;
     }
     if (disposed || action !== generation) return;
     let audio: HTMLAudioElement;
     try { audio = createAudio(); } catch {
-      if (!disposed && action === generation) { changed(false); if (!disposed && action === generation) failed(); }
+      if (!disposed && action === generation) { changed(false); if (!disposed && action === generation) failed({reason:'resource-create',category:'other'}); }
       return;
     }
     if (disposed || action !== generation) { releaseAudio(audio); return; }
@@ -88,11 +89,11 @@ export function createExplicitBundledPlayback(
         if (!value) snapshot(lease);
         changed(value);
       },
-      () => {
+      failure => {
         if (!valid(lease)) return;
         snapshot(lease);
         lease.live = false;
-        failed();
+        failed(failure);
       },
       () => {
         if (!valid(lease)) return;

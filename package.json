@@ -1,6 +1,6 @@
 {
   "name": "lantern-toeic",
-  "version": "0.4.8",
+  "version": "0.4.25",
   "private": true,
   "engines": {
     "node": ">=22.13.0"
@@ -9,12 +9,13 @@
     "install:ci": "bash scripts/install-ci.sh",
     "dev": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vite",
     "build": "node scripts/build-hosted-web.mjs",
+    "build:public-release": "node scripts/build-public-release.mjs",
     "start": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext start",
     "test": "npm run check:version && npm run validate:content && npm run test:study && npm run build && node --test tests/*.test.mjs",
     "check:version": "node scripts/check-version-consistency.mjs",
     "lint": "bash scripts/sites-env.sh -- eslint . --ignore-pattern dist --ignore-pattern .next",
     "db:generate": "bash scripts/sites-env.sh -- drizzle-kit generate",
-    "test:study": "node --test tests/practice-task-resume.test.cjs tests/practice-listening-page.test.cjs tests/practice-history-guard.test.cjs tests/study-invariants.test.cjs tests/native-lifecycle.test.cjs tests/repo-review-regressions.test.cjs tests/study-data-v2.test.cjs tests/lesson-audio.test.cjs tests/vocabulary.test.cjs tests/exams.test.cjs tests/exam-ui.test.cjs tests/exam-page-packer.test.cjs tests/native-mock-verifier.test.cjs tests/native-mock-timeout.test.cjs tests/dictionary.test.cjs tests/dictionary-ui.test.cjs tests/exam-legacy.test.cjs tests/exam-library-api.test.cjs tests/exam-storage-removal.test.cjs tests/exam-library-ui.test.cjs tests/theme-persistence.test.cjs tests/theme-scene-contract.test.cjs tests/whale-themes.test.cjs tests/discovery.test.cjs tests/discovery-ui.test.cjs tests/discovery-refresh-ui.test.cjs tests/discovery-cgtn.test.cjs tests/discovery-feed.test.cjs tests/discovery-favorites-persistence.test.cjs tests/theme-atmosphere.test.cjs tests/ui-redesign-search.test.cjs tests/ui-redesign-speaking.test.cjs tests/ui-redesign-resources.test.cjs tests/ui-redesign-practice.test.cjs tests/ui-redesign-hook-contract.test.cjs tests/ui-redesign-exam.test.cjs tests/ui-redesign-owner-shell.test.cjs tests/continuous-training.test.cjs tests/continuous-audio-ui.test.cjs tests/phase2-practice-workflow.test.cjs tests/audio-resume-confirmation.test.cjs tests/recording-player.test.cjs tests/recording-media-diagnostics.test.cjs tests/recording-capture-diagnostics.test.cjs tests/f04-study-calendar-date.test.cjs tests/f04-study-backup-export-ui.test.cjs tests/request-body.test.cjs tests/request-body-routes.test.cjs tests/recording-storage.test.cjs tests/pcm-recorder.test.cjs tests/actual-source-loader.test.cjs tests/auth-fixture-headers.test.cjs tests/dictionary-legacy-compat.test.cjs tests/sites-legacy-readonly.test.cjs tests/study-sync-initialization.test.cjs tests/short-word-audio.test.cjs tests/listening200-runtime.test.cjs tests/natural-audio-index-capacity.test.cjs",
+    "test:study": "node --test tests/personalized-plan.test.cjs tests/personalized-plan-ui.test.cjs tests/personalized-journey.test.cjs tests/learning-plan-ui.test.cjs tests/practice-return-focus.test.cjs tests/practice-batches.test.cjs tests/practice-batch-actions.test.cjs tests/validate-listening12-content.test.cjs tests/listening-part1-runtime.test.cjs tests/versioned-practice-grading.test.cjs tests/extend-part1-catalog.test.cjs tests/remote-practice-update.test.cjs tests/practice-listening-whole.test.cjs tests/listening-part1-12-catalog.test.cjs tests/practice-task-resume.test.cjs tests/practice-listening-page.test.cjs tests/practice-history-guard.test.cjs tests/study-invariants.test.cjs tests/native-lifecycle.test.cjs tests/native-theme.test.cjs tests/native-theme-host.test.cjs tests/repo-review-regressions.test.cjs tests/study-data-v2.test.cjs tests/lesson-audio.test.cjs tests/vocabulary.test.cjs tests/exams.test.cjs tests/exam-ui.test.cjs tests/exam-remedy.test.cjs tests/exam-page-packer.test.cjs tests/native-mock-verifier.test.cjs tests/native-mock-timeout.test.cjs tests/dictionary.test.cjs tests/dictionary-ui.test.cjs tests/exam-legacy.test.cjs tests/exam-library-api.test.cjs tests/exam-storage-removal.test.cjs tests/exam-library-ui.test.cjs tests/theme-persistence.test.cjs tests/theme-scene-contract.test.cjs tests/whale-themes.test.cjs tests/discovery.test.cjs tests/discovery-ui.test.cjs tests/discovery-bilibili.test.cjs tests/discovery-bilibili-ui.test.cjs tests/discovery-refresh-ui.test.cjs tests/discovery-cgtn.test.cjs tests/discovery-feed.test.cjs tests/discovery-favorites-persistence.test.cjs tests/theme-atmosphere.test.cjs tests/ui-redesign-search.test.cjs tests/ui-redesign-speaking.test.cjs tests/ui-redesign-resources.test.cjs tests/ui-redesign-practice.test.cjs tests/ui-redesign-hook-contract.test.cjs tests/ui-redesign-exam.test.cjs tests/ui-redesign-owner-shell.test.cjs tests/continuous-training.test.cjs tests/continuous-audio-ui.test.cjs tests/review-entry.test.cjs tests/phase2-vocabulary-workflow.test.cjs tests/confidence-data.test.cjs tests/phase2-practice-selection.test.cjs tests/phase2-practice-workflow.test.cjs tests/audio-resume-confirmation.test.cjs tests/recording-player.test.cjs tests/recording-media-diagnostics.test.cjs tests/recording-capture-diagnostics.test.cjs tests/f04-study-calendar-date.test.cjs tests/f04-study-backup-export-ui.test.cjs tests/request-body.test.cjs tests/request-body-routes.test.cjs tests/recording-storage.test.cjs tests/recording-file-restore.test.cjs tests/pcm-recorder.test.cjs tests/actual-source-loader.test.cjs tests/auth-fixture-headers.test.cjs tests/dictionary-legacy-compat.test.cjs tests/sites-legacy-readonly.test.cjs tests/study-sync-initialization.test.cjs tests/short-word-audio.test.cjs tests/listening200-runtime.test.cjs tests/natural-audio-failure.test.cjs tests/natural-audio-index-capacity.test.cjs",
     "test:owner-shell": "node --test tests/ui-redesign-owner-shell.test.cjs",
     "typecheck": "tsc --noEmit",
     "validate:content": "node scripts/validate-content.mjs",
@@ -30,7 +31,8 @@
     "test:themes:web:browser": "node tests/browser/theme-browser.cjs --web",
     "test:continuous": "node --test tests/continuous-training.test.cjs tests/continuous-audio-ui.test.cjs tests/phase2-practice-workflow.test.cjs tests/lesson-audio.test.cjs tests/audio-resume-confirmation.test.cjs",
     "test:auth": "node --test tests/auth-primitives.test.cjs tests/product-auth.test.cjs tests/auth-admission.test.cjs tests/product-auth-runtime.test.cjs tests/product-session-browser-guard.test.cjs tests/huawei-auth-service.test.cjs tests/native-auth-client.test.cjs tests/native-auth-host-v2.test.cjs tests/native-auth-build-configuration.test.cjs tests/native-huawei-auth.test.cjs tests/native-owner-lease.test.cjs tests/native-owner-scope.test.cjs tests/account-ui.test.cjs tests/huawei-account-ui.test.cjs tests/migration-wiring.test.cjs",
-    "auth:local": "node scripts/auth-local.mjs"
+    "auth:local": "node scripts/auth-local.mjs",
+    "preflight:public-materials": "node --import ./tests/helpers/public-materials-readonly-guard.mjs scripts/public-materials-preflight.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",
@@ -59,6 +61,7 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "fflate": "0.7.4",
     "@cloudflare/vite-plugin": "1.37.1",
     "@cloudflare/workers-types": "^4.20260702.1",
     "@tailwindcss/postcss": "4.2.1",

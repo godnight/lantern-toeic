@@ -5,7 +5,19 @@ import { BusinessError, systemDateTime } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { NativeDownloads } from '../NativeDownloads';
 import { NativeAuthHost } from '../auth/NativeAuthHost';
+import { NativeAssistantHost } from '../assistant/NativeAssistantHost';
+import { ONLINE_LEARNING_ASSISTANT_ENABLED } from '../build/BuildCapabilities';
+import { AssistantSpeechHost } from '../assistant/AssistantSpeechHost';
 import { SpeakingMediaHost } from '../media/SpeakingMediaHost';
+import { EarListeningHost } from '../media/EarListeningHost';
+import { NativeThemeHost } from '../theme/NativeThemeHost';
+import { NativeUpdateHost } from '../update/NativeUpdateHost';
+import { themeWindow } from '../theme/ThemeWindow';
+import { NativeSyncHost } from '../sync/NativeSyncHost';
+import { NativeStudySyncHost } from '../sync/NativeStudySyncHost';
+import { NativeLifecycleObserver } from '../sync/NativeLifecycleObserver';
+import { OFFLINE_OWNER_ENABLED } from '../auth/OfflineOwnerFence';
+import { NATIVE_CLOUD_SYNC_ENABLED, NATIVE_CHECKIN_SYNC_ENABLED, NATIVE_PRACTICE_SYNC_ENABLED, NATIVE_WORD_RATING_ENABLED, NATIVE_PRACTICE_GROUP_ENABLED } from '../sync/SyncConfiguration';
 
 // This is an intercepted local origin. No server or certificate is required.
 const APP_ORIGIN: string = 'https://lantern.local';
@@ -13,8 +25,10 @@ const APP_URL: string = APP_ORIGIN + '/';
 const SUPPORT_MAILTO: string = 'mailto:zzl1414179@qq.com';
 const SUPPORT_MAILTO_SUBJECT: string = SUPPORT_MAILTO + '?subject=%E5%BE%AE%E5%85%89%E6%89%98%E4%B8%9A%E9%97%AE%E9%A2%98%E5%8F%8D%E9%A6%88';
 
+const CLOSURE_MAILTO_SUBJECT: string = SUPPORT_MAILTO + '?subject=%E5%BE%AE%E5%85%89%E8%B4%A6%E5%8F%B7%E6%B3%A8%E9%94%80%E7%94%B3%E8%AF%B7';
+
 function isSupportMailto(destination: string): boolean {
-  return destination === SUPPORT_MAILTO || destination === SUPPORT_MAILTO_SUBJECT;
+  return destination === SUPPORT_MAILTO || destination === SUPPORT_MAILTO_SUBJECT || destination === CLOSURE_MAILTO_SUBJECT;
 }
 
 // Process-local diagnostic budget. Never inspect arbitrary URLs, header values or bodies.
@@ -456,6 +470,54 @@ class NativeCaptureDiagnostics {
 
 const nativeCaptureDiagnostics: NativeCaptureDiagnostics = new NativeCaptureDiagnostics();
 
+// The renderer emits this only for explicitly enabled private-candidate builds.
+const WORKFLOW_CONSOLE_PREFIX: string = 'Workflow read ';
+const WORKFLOW_STAGES: string[] = ['init', 'gate', 'create', 'created', 'projection', 'ready',
+  'discarded', 'error', 'waiting', 'cleanup', 'open-start', 'open-ok', 'open-blocked', 'open-error',
+  'transaction-start', 'request-ok', 'transaction-ok', 'transaction-error'];
+const WORKFLOW_KEYS: string[] = ['v', 'stage', 'phase', 'elapsedMs', 'identityReady', 'legacyReady', 'legacyError', 'workflowReady'];
+class WorkflowReadData {
+  v: number = 1;
+  stage: string = '';
+  phase: string = '';
+  elapsedMs: number = 0;
+  identityReady: boolean = false;
+  legacyReady: boolean = false;
+  legacyError: boolean = false;
+  workflowReady: boolean = false;
+}
+class WorkflowReadDiagnostics {
+  private count: number = 0;
+  forward(message: string): boolean {
+    try {
+      if (message.length > 768 || !message.startsWith(WORKFLOW_CONSOLE_PREFIX)) return false;
+      const input = JSON.parse(message.substring(WORKFLOW_CONSOLE_PREFIX.length)) as WorkflowReadData;
+      if (input === null || typeof input !== 'object' || Array.isArray(input)) return false;
+      const keys: string[] = Object.keys(input);
+      if (keys.length !== WORKFLOW_KEYS.length || keys.some((key: string) => !WORKFLOW_KEYS.includes(key)) ||
+        input.v !== 1 || !WORKFLOW_STAGES.includes(input.stage) || !['gate', 'open', 'projection', 'done'].includes(input.phase) ||
+        !Number.isSafeInteger(input.elapsedMs) || input.elapsedMs < 0 || input.elapsedMs > 86400000 ||
+        typeof input.identityReady !== 'boolean' || typeof input.legacyReady !== 'boolean' ||
+        typeof input.legacyError !== 'boolean' || typeof input.workflowReady !== 'boolean') return false;
+      if (this.count >= 192) return true;
+      this.count++;
+      const output: WorkflowReadData = new WorkflowReadData();
+      output.stage = input.stage;
+      output.phase = input.phase;
+      output.elapsedMs = input.elapsedMs;
+      output.identityReady = input.identityReady;
+      output.legacyReady = input.legacyReady;
+      output.legacyError = input.legacyError;
+      output.workflowReady = input.workflowReady;
+      hilog.info(0x1001, 'LANTERN_WORKFLOW', '%{public}s', JSON.stringify(output));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+const workflowReadDiagnostics: WorkflowReadDiagnostics = new WorkflowReadDiagnostics();
+
 function isAppUrl(value: string): boolean {
   return value === APP_ORIGIN || value.startsWith(APP_URL);
 }
@@ -516,13 +578,22 @@ struct Index {
   private controller: webview.WebviewController = new webview.WebviewController();
   private downloads: NativeDownloads | undefined = undefined;
   private authHost: NativeAuthHost | undefined = undefined;
+  private assistantHost: NativeAssistantHost | undefined = undefined;
+  private assistantSpeech: AssistantSpeechHost | undefined = undefined;
   private speakingMedia: SpeakingMediaHost | undefined = undefined;
+  private earListening: EarListeningHost | undefined = undefined;
+  private themeHost: NativeThemeHost | undefined = undefined;
+  private updateHost: NativeUpdateHost | undefined = undefined;
+  private syncHost: NativeSyncHost | undefined = undefined;
+  private studySyncHost: NativeStudySyncHost | undefined = undefined;
+  private syncLifecycleObserver: NativeLifecycleObserver | undefined = undefined;
   private attached: boolean = false;
   private alive: boolean = false;
   private documentGeneration: number = 0;
   private lifecycleGeneration: number = 0;
   private bridgeSequence: number = 0;
   private bridgeRetryTimer: number = -1;
+  private themeRetryTimer: number = -1;
   private backSequence: number = 0;
   private backTimer: number = -1;
   private lastExitBackAt: number = 0;
@@ -536,6 +607,22 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    this.earListening?.dispose();
+    this.earListening = undefined;
+    this.updateHost?.dispose();
+    this.updateHost = undefined;
+    this.assistantHost?.dispose();
+    this.assistantHost = undefined;
+    this.assistantSpeech?.dispose();
+    this.assistantSpeech = undefined;
+    this.themeHost?.dispose();
+    this.themeHost = undefined;
+    this.syncHost?.dispose();
+    this.syncHost = undefined;
+    this.studySyncHost?.dispose();
+    this.studySyncHost = undefined;
+    this.syncLifecycleObserver?.dispose();
+    this.syncLifecycleObserver = undefined;
     this.speakingMedia?.dispose();
     this.speakingMedia = undefined;
     this.authHost?.dispose();
@@ -579,6 +666,16 @@ struct Index {
     try {
       if (!this.pageReady || !this.isTrustedDocument()) return false;
       const text: string = message.getMessage();
+      if (text === 'Lantern today interactive' && this.foreground && this.bridgeReady) {
+        const start = AppStorage.get<number>('lanternLaunchMark') ?? -1;
+        AppStorage.setOrCreate('lanternLaunchMark', -1);
+        const elapsed = mediaRangeUptime() - start;
+        if (start >= 0 && elapsed >= 0 && elapsed < 30000) {
+          hilog.info(0x1001, 'LANTERN_START', 'today_ms=%{public}d', elapsed);
+        }
+        return true;
+      }
+      if (workflowReadDiagnostics.forward(text)) return true;
       if (nativeCaptureDiagnostics.forward(text)) return true;
       if (recordingPlaybackDiagnostics.forward(text)) return true;
       return bundledPlaybackDiagnostics.forward(text);
@@ -588,9 +685,16 @@ struct Index {
   }
 
   private invalidateBridge(): void {
+    this.syncHost?.invalidate();
+    this.studySyncHost?.invalidate();
     this.speakingMedia?.invalidate();
+    this.assistantSpeech?.invalidate();
     this.bridgeReady = false;
     this.bridgeSequence++;
+    if (this.themeRetryTimer !== -1) {
+      clearTimeout(this.themeRetryTimer);
+      this.themeRetryTimer = -1;
+    }
     if (this.bridgeRetryTimer !== -1) {
       clearTimeout(this.bridgeRetryTimer);
       this.bridgeRetryTimer = -1;
@@ -598,7 +702,10 @@ struct Index {
   }
 
   private onForegroundChanged(): void {
+    if (!this.foreground) this.assistantSpeech?.invalidate();
+    if (!this.foreground) this.updateHost?.invalidate();
     this.authHost?.onForegroundChanged(this.foreground);
+    if (!this.foreground) this.themeHost?.invalidate();
     // @Watch runs synchronously. Even a background/foreground round trip
     // invalidates every earlier permission and Back callback.
     this.lifecycleGeneration++;
@@ -645,6 +752,9 @@ struct Index {
         }
         if (!error && result === 'true') {
           this.bridgeReady = true;
+          // onAppState runs before this native ready flag is set. Request the
+          // actually applied web theme again after the trusted bridge is ready.
+          if (this.foreground) this.requestThemeSync(sequence, document, lifecycle, 0);
           return;
         }
         this.retryBridge(sequence, document, lifecycle, attempt);
@@ -652,6 +762,35 @@ struct Index {
     } catch {
       this.retryBridge(sequence, document, lifecycle, attempt);
     }
+  }
+
+  private requestThemeSync(sequence: number, document: number, lifecycle: number, attempt: number): void {
+    if (sequence !== this.bridgeSequence || document !== this.documentGeneration ||
+      lifecycle !== this.lifecycleGeneration || !this.foreground || !this.pageReady ||
+      !this.bridgeReady || !this.isTrustedDocument() || this.themeHost === undefined) return;
+    const script: string = '(function(){try{' +
+      'return typeof window.__LANTERN_THEME_SYNC__==="function"&&window.__LANTERN_THEME_SYNC__()===true;' +
+      '}catch(e){return false;}})()';
+    try {
+      this.controller.runJavaScript(script, (error: BusinessError, result: string) => {
+        if (sequence !== this.bridgeSequence || document !== this.documentGeneration ||
+          lifecycle !== this.lifecycleGeneration || !this.foreground || !this.pageReady ||
+          !this.bridgeReady || !this.isTrustedDocument()) return;
+        if (!error && result === 'true') return;
+        this.retryThemeSync(sequence, document, lifecycle, attempt);
+      });
+    } catch { this.retryThemeSync(sequence, document, lifecycle, attempt); }
+  }
+
+  private retryThemeSync(sequence: number, document: number, lifecycle: number, attempt: number): void {
+    if (attempt >= 19) {
+      console.warn('LANTERN theme bridge is not ready');
+      return;
+    }
+    this.themeRetryTimer = setTimeout(() => {
+      this.themeRetryTimer = -1;
+      this.requestThemeSync(sequence, document, lifecycle, attempt + 1);
+    }, 100);
   }
 
   private retryBridge(sequence: number, document: number, lifecycle: number, attempt: number): void {
@@ -666,7 +805,10 @@ struct Index {
   }
 
   private pageBegin(): void {
+    this.updateHost?.invalidate();
+    this.assistantHost?.invalidate();
     this.authHost?.invalidate();
+    this.themeHost?.invalidate();
     this.downloads?.invalidate();
     this.documentGeneration++;
     this.pageReady = false;
@@ -700,7 +842,8 @@ struct Index {
     try {
       // Complete packaged short clips before returning so ArkWeb uses the synchronous binary
       // response path. Document assets retain the asynchronous loading path.
-      const media: boolean = /^web\/audio\/offline\/[a-f0-9]{20}\.mp3$/.test(path);
+      const media: boolean = /^web\/audio\/offline\/[a-f0-9]{20}\.mp3$/.test(path) ||
+        /^web\/assets\/(?:photo-actions|office-basics)-us-gb-[a-zA-Z0-9_-]{8}\.mp3$/.test(path);
       const data: Uint8Array = media ? this.context().resourceManager.getRawFileContentSync(path) :
         await this.context().resourceManager.getRawFileContent(path);
       const selected = assetBytes(data, range, head);
@@ -784,11 +927,12 @@ struct Index {
   }
 
   private async requestMicrophone(request: PermissionRequest): Promise<void> {
+    this.earListening?.pause();
     const origin: string = request.getOrigin();
     const resources: string[] = request.getAccessibleResource();
     if ((origin !== APP_ORIGIN && origin !== APP_URL) || !this.foreground ||
       !this.pageReady || !this.bridgeReady || !this.isTrustedDocument() ||
-      this.osPermissionBusy || resources.length !== 1 ||
+      this.osPermissionBusy || (this.assistantSpeech?.busy() ?? false) || resources.length !== 1 ||
       resources[0] !== ProtectedResourceType.AUDIO_CAPTURE) {
       request.deny();
       return;
@@ -966,6 +1110,7 @@ struct Index {
       Web({ src: APP_URL, controller: this.controller })
         .width('100%')
         .height('100%')
+        .backgroundColor($r('app.color.start_window_background'))
         .enabled(this.foreground && this.pageReady && this.bridgeReady && !this.backPending)
         .javaScriptAccess(true)
         .domStorageAccess(true)
@@ -977,16 +1122,83 @@ struct Index {
         .mediaPlayGestureAccess(true)
         .onControllerAttached(() => {
           this.attached = true;
+          this.themeHost?.dispose();
+          this.themeHost = new NativeThemeHost(this.controller,
+            () => this.alive && this.foreground && this.pageReady && this.bridgeReady && this.isTrustedDocument(),
+            themeWindow);
+          if (!this.themeHost.attach()) this.themeHost = undefined;
+          this.updateHost?.dispose();
+          this.updateHost = new NativeUpdateHost(this.controller,
+            () => this.alive && this.foreground && this.pageReady && this.bridgeReady && this.isTrustedDocument(),
+            () => this.context());
+          if (!this.updateHost.attach()) this.updateHost = undefined;
+          this.syncHost?.dispose();
+          this.syncHost = undefined;
+          this.studySyncHost?.dispose();
+          this.studySyncHost = undefined;
+          this.syncLifecycleObserver?.dispose();
+          this.syncLifecycleObserver = undefined;
           this.speakingMedia?.dispose();
           this.speakingMedia = undefined;
+          this.assistantHost?.dispose();
+          this.assistantHost = undefined;
+          this.assistantSpeech?.dispose();
+          this.assistantSpeech = undefined;
           this.authHost?.dispose();
+          this.earListening?.dispose();
+          this.earListening = undefined;
           this.authHost = new NativeAuthHost(this.controller,
-            () => this.alive && this.foreground && this.pageReady && this.isTrustedDocument(), () => this.context());
+            () => this.alive && this.foreground && this.pageReady && this.isTrustedDocument(), () => this.context(),
+            (uid?: string) => this.earListening?.identityChanged(uid));
           if (!this.authHost.attach()) this.authHost = undefined;
           if (this.authHost !== undefined) {
-            this.speakingMedia = new SpeakingMediaHost(this.controller, () => this.context(),
+            this.earListening = new EarListeningHost(this.controller, () => this.context(),
+              () => this.alive && this.foreground && this.pageReady && this.bridgeReady && this.isTrustedDocument(),
+              this.authHost.trustedOwnerProvider(), () => !(this.speakingMedia?.busy() ?? false) && !(this.assistantSpeech?.busy() ?? false));
+            if (!this.earListening.attach()) { this.earListening.dispose(); this.earListening = undefined; }
+            const checkinOnly: boolean = NATIVE_CHECKIN_SYNC_ENABLED && !NATIVE_PRACTICE_SYNC_ENABLED && !NATIVE_CLOUD_SYNC_ENABLED && OFFLINE_OWNER_ENABLED;
+            const practiceOnly: boolean = NATIVE_PRACTICE_SYNC_ENABLED && !NATIVE_CHECKIN_SYNC_ENABLED && !NATIVE_CLOUD_SYNC_ENABLED && OFFLINE_OWNER_ENABLED;
+            const allStudy: boolean = NATIVE_CLOUD_SYNC_ENABLED && !NATIVE_CHECKIN_SYNC_ENABLED && !NATIVE_PRACTICE_SYNC_ENABLED;
+            if (checkinOnly || practiceOnly || allStudy) {
+              const nativeSync: NativeSyncHost = new NativeSyncHost(this.controller,
+                () => this.alive && this.foreground && this.pageReady && this.bridgeReady && this.isTrustedDocument(),
+                this.authHost.trustedOwnerProvider(), this.authHost, true, checkinOnly || practiceOnly);
+              const nativeStudySync: NativeStudySyncHost = new NativeStudySyncHost(this.controller,
+                () => this.alive && this.foreground && this.pageReady && this.bridgeReady && this.isTrustedDocument(),
+                this.authHost.trustedOwnerProvider(), this.authHost, true, checkinOnly, practiceOnly, practiceOnly && NATIVE_WORD_RATING_ENABLED, practiceOnly && NATIVE_PRACTICE_GROUP_ENABLED);
+              const nativeLifecycle: NativeLifecycleObserver = new NativeLifecycleObserver(this.controller,
+                this.authHost.trustedOwnerProvider(),
+                () => this.alive && this.foreground && this.pageReady && this.bridgeReady && this.isTrustedDocument(),
+                nativeSync, nativeStudySync, true, this.authHost);
+              if (nativeSync.attach() && nativeStudySync.attach() && nativeLifecycle.attach()) {
+                this.syncHost = nativeSync;
+                this.studySyncHost = nativeStudySync;
+                this.syncLifecycleObserver = nativeLifecycle;
+              } else {
+                nativeSync.dispose();
+                nativeStudySync.dispose();
+                nativeLifecycle.dispose();
+              }
+            }
+            if (ONLINE_LEARNING_ASSISTANT_ENABLED) {
+            this.assistantHost = new NativeAssistantHost(this.controller,
               () => this.alive && this.foreground && this.pageReady && this.bridgeReady && this.isTrustedDocument(),
               this.authHost.trustedOwnerProvider());
+            if (!this.assistantHost.attach()) { this.assistantHost.dispose(); this.assistantHost = undefined; }
+            this.assistantSpeech = new AssistantSpeechHost(this.controller, () => this.context(),
+              () => this.alive && this.foreground && this.pageReady && this.bridgeReady && this.isTrustedDocument(),
+              this.authHost.trustedOwnerProvider(), async (): Promise<void> => {
+                if (this.speakingMedia?.busy() || this.osPermissionBusy) throw new Error('busy');
+                await this.earListening?.pauseForCapture();
+              });
+            if (!this.assistantSpeech.attach()) { this.assistantSpeech.dispose(); this.assistantSpeech = undefined; }
+            }
+            this.speakingMedia = new SpeakingMediaHost(this.controller, () => this.context(),
+              () => this.alive && this.foreground && this.pageReady && this.bridgeReady && this.isTrustedDocument(),
+              this.authHost.trustedOwnerProvider(), async (): Promise<void> => {
+                if (this.assistantSpeech?.busy()) throw new Error('busy');
+                await this.earListening?.pauseForCapture();
+              });
             if (!this.speakingMedia.attach()) { this.speakingMedia.dispose(); this.speakingMedia = undefined; }
           }
           this.downloads?.invalidate();
@@ -1009,6 +1221,6 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#F4F0E7')
+    .backgroundColor($r('app.color.start_window_background'))
   }
 }

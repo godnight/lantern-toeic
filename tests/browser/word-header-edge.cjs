@@ -3,7 +3,7 @@
 // Serialized by Playwright and run once per animation frame. Keep this
 // predicate synchronous: waitForFunction treats a Promise as truthy.
 function headerEdgeIsStable(edge) {
-  const el=document.querySelector('.phase2-word-header');
+  const el=document.querySelector('.phase2-word-content');
   if(!el)return false;
   const top=el.scrollTop,max=el.scrollHeight-el.clientHeight;
   // scrollHeight/clientHeight are rounded; allow 1px at the end only.

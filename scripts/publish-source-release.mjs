@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFile, lstat} from 'node:fs/promises';
 import {resolve, basename} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {assertHostedPublicationReady} from './assert-hosted-public-release.mjs';
 
 const REPOSITORY = 'godnight/lantern-toeic';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -258,6 +259,8 @@ async function main() {
   assert.equal(manifest.prerelease, true);
   assert.equal(manifest.nativeHapAvailable, true);
   assert.equal(manifest.notes, `docs/releases/v${plan.version}.md`);
+  const app = JSON.parse(await readFile('harmony/AppScope/app.json5', 'utf8')).app;
+  await assertHostedPublicationReady({expectedVersionCode: app.versionCode});
   const notes = await readFile(manifest.notes, 'utf8');
   const release = await publishRelease({plan, blobs, notes, api: githubClient(process.env.GH_TOKEN)});
   console.log(release.html_url);

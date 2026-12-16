@@ -1,7 +1,7 @@
-import {migrateStudyData, mergeData, mergeMutableRecords, compareMutableRecords, validQuestionMark, validResourceTask,
+import {migrateStudyData, mergeData, mergeMutableRecords, compareMutableRecords, validQuestionMark, validResourceTask,validAttemptConfidence,
   type StudyData, type Attempt, type Checkin, type Profile, type Theme, type QuestionMark, type ResourceTask} from './study-model';
 
-export type StudyOperation = {id:string; owner:string|null; type:'profile'|'theme'|'attempt'|'checkin'|'questionMark'|'resourceTask'; data:Profile|{theme:Theme}|Attempt|Checkin|QuestionMark|ResourceTask};
+export type StudyOperation = {id:string; owner:string|null; firstAttemptId?:string; catalogVersion?:string; type:'profile'|'theme'|'attempt'|'checkin'|'questionMark'|'resourceTask'; data:Profile|{theme:Theme}|Attempt|Checkin|QuestionMark|ResourceTask};
 type StorageLike = Pick<Storage,'length'|'key'|'getItem'|'setItem'|'removeItem'>;
 type Checkpoint = {kind:'lantern-study-checkpoint';version:1;owner:string|null;data:StudyData};
 const suffix = ':checkpoint:';
@@ -11,8 +11,8 @@ export function canonicalStudyEvent(type:'attempt'|'checkin', value:unknown):str
   if (!value || typeof value !== 'object') throw Error('学习事件格式无效');
   if (type === 'attempt') {
     const a = value as Attempt;
-    if (typeof a.id!=='string'||!a.id||typeof a.qid!=='string'||!a.qid||!Number.isInteger(a.choice)||a.choice<0||a.choice>3||typeof a.correct!=='boolean'||typeof a.createdAt!=='string'||!Number.isFinite(Date.parse(a.createdAt))||!Number.isInteger(a.seconds)||a.seconds<0||a.seconds>7200||!['first','review'].includes(a.mode)) throw Error('答题事件格式无效');
-    return JSON.stringify({id:a.id,qid:a.qid,choice:a.choice,correct:a.correct,createdAt:a.createdAt,seconds:a.seconds,mode:a.mode});
+    if (typeof a.id!=='string'||!a.id||typeof a.qid!=='string'||!a.qid||!Number.isInteger(a.choice)||a.choice<0||a.choice>3||typeof a.correct!=='boolean'||typeof a.createdAt!=='string'||!Number.isFinite(Date.parse(a.createdAt))||!Number.isInteger(a.seconds)||a.seconds<0||a.seconds>7200||!['first','review'].includes(a.mode)||!validAttemptConfidence(a)) throw Error('答题事件格式无效');
+    return JSON.stringify({id:a.id,qid:a.qid,choice:a.choice,correct:a.correct,createdAt:a.createdAt,seconds:a.seconds,mode:a.mode,...(a.confidence===undefined?{}:{confidence:a.confidence,contentHash:a.contentHash})});
   }
   const c = value as Checkin;
   if(typeof c.id!=='string'||!c.id||typeof c.date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(c.date)||!Number.isInteger(c.minutes)||c.minutes<1||c.minutes>240||!['轻','刚好','重'].includes(c.load)||typeof c.note!=='string'||c.note.length>1000||typeof c.createdAt!=='string'||!Number.isFinite(Date.parse(c.createdAt))) throw Error('打卡事件格式无效');
@@ -22,7 +22,7 @@ export function canonicalStudyEvent(type:'attempt'|'checkin', value:unknown):str
 // existing POST contract. Every submitted immutable wire field is compared.
 export function canonicalStudyWireEvent(type:'attempt'|'checkin',value:unknown):string {
   const parsed=JSON.parse(canonicalStudyEvent(type,value));
-  return type==='attempt'?JSON.stringify({id:parsed.id,qid:parsed.qid,choice:parsed.choice,createdAt:parsed.createdAt,seconds:parsed.seconds}):JSON.stringify(parsed);
+  return type==='attempt'?JSON.stringify({id:parsed.id,qid:parsed.qid,choice:parsed.choice,createdAt:parsed.createdAt,seconds:parsed.seconds,...(parsed.confidence===undefined?{}:{confidence:parsed.confidence,contentHash:parsed.contentHash})}):JSON.stringify(parsed);
 }
 function names(storage:StorageLike, prefix:string):string[] {
   const result:string[]=[];
@@ -104,6 +104,7 @@ function covered(data:StudyData,op:StudyOperation,durableProfile:Profile|null,ev
     default:return false;
   }
 }
+export const JOURNAL_COMPACTION_THRESHOLD=128;
 export type JournalCompactionResult={status:'compacted'|'below-threshold'|'lock-unavailable';removedOps:number;removedAcks:number;checkpoints:number};
 export type JournalCompactionOptions={
   storage:StorageLike;key:string;owner:string|null;readSnapshot:()=>StudyData;
@@ -138,7 +139,7 @@ export async function compactStudyJournal(options:JournalCompactionOptions):Prom
     }
     const acknowledged=allOperations.filter(item=>owner===null||storage.getItem(key+':ack:'+item.op.id)==='1');
     const orphanAcks=names(storage,key+':ack:').filter(name=>storage.getItem(key+':op:'+name.slice((key+':ack:').length))===null);
-    if(acknowledged.length<(options.threshold??128)&&oldSegments.length<=1&&orphanAcks.length<(options.threshold??128))return {status:'below-threshold',removedOps:0,removedAcks:0,checkpoints:oldSegments.length};
+    if(acknowledged.length<(options.threshold??JOURNAL_COMPACTION_THRESHOLD)&&oldSegments.length<=1&&orphanAcks.length<(options.threshold??JOURNAL_COMPACTION_THRESHOLD))return {status:'below-threshold',removedOps:0,removedAcks:0,checkpoints:oldSegments.length};
     let data=before;
     for(const item of oldSegments)if(item.bytes!==null)data=mergeStrict(data,parseCheckpoint(item.bytes,owner).data);
     let durableProfile:Profile|null=null;

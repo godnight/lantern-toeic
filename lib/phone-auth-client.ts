@@ -65,6 +65,7 @@ export function parsePhonePublicReply(action:'status'|'challenge'|'bind'|'login'
 export function phoneOutcomeMessage(outcome:PhoneOutcome):string {
   if(outcome.status===200)return '提交已获确认；账号归属仍以独立会话核对为准。';
   if(outcome.status===503&&['auth-disabled','phone-auth-disabled','phone-provider-unavailable','phone-unavailable','native-auth-unavailable'].includes(outcome.code))return '手机号服务尚未配置，当前不能发送短信、绑定或登录。';
+  if(outcome.status===429&&outcome.code==='phone-project-quota-exhausted')return '微光英语本期短信额度已用完。你仍可使用已绑定的其他方式登录。';
   if(outcome.status===429)return '尝试过于频繁，请等候后再试。';
   if(outcome.status===410)return '验证码已过期，请重新获取。';
   if(outcome.status===409)return '当前号码或账号状态存在冲突，请重新核对账号。';

@@ -30,7 +30,7 @@ test("renders the production learning shell and install metadata", async () => {
     /^text\/html\b/i,
   );
   const html = await response.text();
-  assert.match(html, /<title>LANTERN · 微光托业<\/title>/);
+  assert.match(html, /<title>微光英语<\/title>/);
   assert.match(html, /<html[^>]*lang="zh-CN"/);
   assert.match(html, /<link(?=[^>]*rel="manifest")(?=[^>]*href="\/manifest.webmanifest")[^>]*>/);
   // SSR has no device first-run inventory and this fixture has no account.

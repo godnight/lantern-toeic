@@ -67,7 +67,12 @@ function harness(storage = new Map(), options = {}) {
     setItem(key,value){options.beforeSet?.(key,value,storage);writes.push(key);storage.set(key,String(value));options.afterSet?.(key,value,storage);},
     removeItem(key){options.beforeRemove?.(key,storage);storage.delete(key);}
   };
-  const hook=load('lib/use-study.ts',{react,sonner:{toast:{error:message=>errors.push(message)}},'./study-model':model,'./study-backup':backup},{
+  const accessByOwner=new Map();
+  const learningAccess={useLearningAccess(expected){
+    if(!accessByOwner.has(expected))accessByOwner.set(expected,()=>owner===expected);
+    return accessByOwner.get(expected);
+  }};
+  const hook=load('lib/use-study.ts',{react,'./learning-access':learningAccess,sonner:{toast:{error:message=>errors.push(message)}},'./study-model':model,'./study-backup':backup},{
     localStorage,navigator:{get onLine(){return online;}},indexedDB:options.indexedDB,
     window:{addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:name=>listeners.delete(name)},
     setTimeout:(fn,ms)=>{const id=++timerId;timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id),
@@ -171,6 +176,47 @@ test('quota during synchronization remains blocked until a successful explicit r
   h.render();h.online(true);await h.render().syncNow();
   assert.equal(h.render().sync,'blocked');assert.equal(h.storage.get(main),original);assert.equal(h.render().recordsReadable,true);assert.equal(h.timers.size,0);
   full=false;await h.render().syncNow();assert.equal(h.render().sync,'synced');assert.equal(h.render().data.attempts[0].id,attempt.id);h.unmount();
+});
+
+test('an owner-confirmed backup keeps original facts and a second import leaves all storage bytes intact',()=>{
+ const h=harness(new Map([[main,snapshot()]]));h.render();
+ const data={...structuredClone(model.EMPTY_DATA),attempts:[attempt],checkins:[checkin],recordings:[{...recording,uploaded:true}]};
+ const saved=h.render();
+ assert.equal(saved.restoreBackup(backup.createStudyBackup(data)),true);
+ const after=new Map(h.storage),writes=h.writes.length;
+ assert.deepEqual(plain(h.render().data.attempts),[attempt]);
+ assert.equal(h.render().data.recordings[0].uploaded,false);
+ assert.equal(h.render().restoreBackup(backup.createStudyBackup(data)),true);
+ assert.deepEqual(h.storage,after);assert.equal(h.writes.length,writes);
+ const extra={...attempt,id:'55555555-5555-4555-8555-555555555555'};
+ for(const conflict of [
+  {...data,attempts:[extra,{...attempt,choice:1}]},
+  {...data,attempts:[extra],checkins:[{...checkin,createdAt:'2026-10-15T10:00:00.000Z'}]},
+  {...data,attempts:[extra],recordings:[{...recording,duration:7}]},
+  {...data,attempts:[extra,{...extra,seconds:99}]},
+ ]){
+  const messages=[];
+  assert.equal(h.render().restoreBackup(backup.createStudyBackup(conflict),false,m=>messages.push(m)),false);
+  assert.match(messages[0],/相同标识/);assert.deepEqual(h.storage,after);assert.equal(h.writes.length,writes);
+ }
+ h.render('bob');assert.equal(saved.restoreBackup(backup.createStudyBackup(data)),false);
+ assert.deepEqual(h.storage,after);h.unmount();
+});
+
+test('an interrupted restore can retry its journal without duplicating the saved prefix',()=>{
+ let failed=false;
+ const h=harness(new Map([[main,snapshot()]]),{beforeSet(key,value){
+  if(!failed&&key.startsWith(main+':op:')&&JSON.parse(value).type==='checkin'){
+   failed=true;throw Error('synthetic quota interruption');
+  }
+ }});
+ const file=backup.createStudyBackup({...structuredClone(model.EMPTY_DATA),attempts:[attempt],checkins:[checkin]});
+ h.render();assert.equal(h.render().restoreBackup(file),false);
+ const ops=()=>Array.from(h.storage).filter(([key])=>key.startsWith(main+':op:'));
+ const [original]=ops();assert.equal(ops().length,1);
+ assert.equal(h.render().restoreBackup(file),true);
+ assert.equal(ops().length,2);assert.equal(h.storage.get(original[0]),original[1]);
+ assert.deepEqual(plain(h.render().data.attempts),[attempt]);assert.deepEqual(plain(h.render().data.checkins),[checkin]);h.unmount();
 });
 
 for(const events of [['abort'],['error'],['error','abort','complete'],['complete','error','abort','complete']]){

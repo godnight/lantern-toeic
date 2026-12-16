@@ -2,8 +2,10 @@
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
 import { handleNaturalMediaRequest } from "./natural-media-proxy";
+import { handleLocalCandidateMedia } from "./local-candidate-media";
+import { routeWebPracticeAccount, type WebPracticeSite } from "../lib/web-practice-site";
 
-interface Env {
+interface Env extends WebPracticeSite {
   ASSETS: Fetcher;
   DB: D1Database;
   IMAGES: {
@@ -28,6 +30,10 @@ interface ExecutionContext {
 
 const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const accountResponse = await routeWebPracticeAccount(request, env);
+    if (accountResponse) return accountResponse;
+    const candidateResponse = await handleLocalCandidateMedia(request, env.ASSETS);
+    if (candidateResponse) return candidateResponse;
     const mediaResponse = await handleNaturalMediaRequest(request);
     if (mediaResponse) return mediaResponse;
     const url = new URL(request.url);

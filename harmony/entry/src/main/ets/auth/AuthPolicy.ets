@@ -1,5 +1,8 @@
 // Protocol parsing only. No credentials or system diagnostics may enter replies.
 export interface AuthCredentials {
+  caseId?: string;
+  challenge?: string;
+  expectedOwnerId?: string;
   username?: string;
   password?: string;
   purpose?: string;
@@ -25,12 +28,15 @@ export interface AuthCapabilities {
   passwordRecovery?: boolean;
 }
 export interface AuthBody {
+  caseId?: string;
+  status?: string;
   huaweiLogin?: boolean;
   huaweiBinding?: boolean;
   session?: AuthSessionProof;
   code?: string;
   error?: string;
   user?: AuthUser;
+  local?: AuthLocalProof;
   capabilities?: AuthCapabilities;
   ok?: boolean;
   phone?: string;
@@ -40,6 +46,11 @@ export interface AuthBody {
   resendAt?: string;
   retryAt?: string;
   attemptsRemaining?: number;
+}
+export interface AuthLocalProof {
+  validForMs: number;
+  scope: string;
+  generation: number;
 }
 export interface AuthReply {
   version?: number;
@@ -95,6 +106,7 @@ export function phoneAction(action: string): boolean {
 }
 
 export function authRoute(action: string): AuthRoute | undefined {
+  if (action === 'closure-confirm') return { path: '/api/auth/closure/confirm', method: 'POST' };
   if (action === 'providers') return { path: '/api/auth/providers', method: 'GET' };
   if (action === 'huawei-login') return { path: '/api/auth/huawei/login', method: 'POST' };
   if (action === 'huawei-bind') return { path: '/api/auth/huawei/bind', method: 'POST' };
@@ -122,7 +134,7 @@ export function isoTime(value: string | undefined): number | undefined {
   return time;
 }
 
-export function parseAuthRequest(raw: string): AuthRequest | undefined {
+export function parseAuthRequest(raw: string, allowLocal: boolean = false): AuthRequest | undefined {
   if (typeof raw !== 'string' || raw.length > 4096 || utf8Length(raw) > 4096) return undefined;
   try {
     const value: AuthRequest = JSON.parse(raw) as AuthRequest;
@@ -132,10 +144,19 @@ export function parseAuthRequest(raw: string): AuthRequest | undefined {
     const keys: string = Object.keys(value).sort().join(',');
     if (value.version !== undefined) return value.version === 2 && keys === 'action,id,version' && value.action === 'session' ? value : undefined;
     if (keys !== 'action,id' && keys !== 'action,body,id') return undefined;
+    if (value.action === 'local-session') return allowLocal && keys === 'action,id' ? value : undefined;
     if (['providers', 'huawei-login', 'huawei-bind'].includes(value.action)) return keys === 'action,id' ? value : undefined;
     if (value.action === 'session' || value.action === 'logout' || value.action === 'phone-status') {
       if (value.body !== undefined && (value.body === null || typeof value.body !== 'object' ||
         Array.isArray(value.body) || Object.keys(value.body).length !== 0)) return undefined;
+      return value;
+    }
+    if (value.action === 'closure-confirm') {
+      const body: AuthCredentials | undefined = value.body;
+      if (!body || Object.keys(body).sort().join(',') !== 'caseId,challenge,expectedOwnerId' ||
+        typeof body.caseId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(body.caseId) ||
+        typeof body.challenge !== 'string' || !/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(body.challenge) ||
+        typeof body.expectedOwnerId !== 'string' || !/^usr_[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(body.expectedOwnerId)) return undefined;
       return value;
     }
     if (phoneAction(value.action)) {
@@ -204,7 +225,9 @@ export function operationUnknownBody(action: string): AuthBody {
 }
 
 export function phoneStatus(body: AuthBody): AuthBody {
-  if (typeof body.capabilities?.phoneLogin !== 'boolean' || typeof body.capabilities?.phoneBinding !== 'boolean') throw new Error('Unconfirmed');
+  if (Object.keys(body).join(',') !== 'capabilities' || !body.capabilities ||
+    Object.keys(body.capabilities).sort().join(',') !== 'phoneBinding,phoneLogin' ||
+    typeof body.capabilities.phoneLogin !== 'boolean' || typeof body.capabilities.phoneBinding !== 'boolean') throw new Error('Unconfirmed');
   return { capabilities: { phoneLogin: body.capabilities.phoneLogin, phoneBinding: body.capabilities.phoneBinding } };
 }
 
@@ -225,6 +248,9 @@ export function phoneChallenge(body: AuthBody, input: AuthCredentials): AuthBody
 }
 
 export function phoneFailure(status: number, body: AuthBody): AuthReply {
+  if (status === 429 && body.code === 'phone-project-quota-exhausted') {
+    return { id: '', status: status, body: { code: body.code } };
+  }
   if (status === 503 && body.code === 'phone-unavailable') {
     return { id: '', status: 503, body: { code: 'phone-unavailable', error: '手机号服务尚未启用。', capabilities: { passwordLogin: body.capabilities?.passwordLogin === true, phoneLogin: false, phoneBinding: false, cloudSync: false, passwordRecovery: false } } };
   }

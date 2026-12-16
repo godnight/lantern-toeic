@@ -45,11 +45,17 @@ test('native SDK code is sent once to the fixed route and only verified product 
 });
 
 test('discovery after session proof leaves the verified native owner lease intact',async()=>{
- const h=hostRuntime({initialToken:token,huawei:true,dispatch});
+ const h=hostRuntime({initialToken:token,huawei:true,dispatch:(url,options)=>{
+  if(new URL(url).pathname.endsWith('/phone/status'))return response(200,{capabilities:{phoneLogin:true,phoneBinding:true}});
+  if(new URL(url).pathname.endsWith('/phone/challenge'))return response(400,{code:'invalid-phone-request'});
+  return dispatch(url,options);
+ }});
  try{
   await h.invoke({version:2,id:'initial',action:'session'});
   const before=JSON.parse(JSON.stringify(h.host.trustedOwnerProvider().snapshot()));
   assert.equal((await h.invoke({id:'discovery',action:'providers'})).status,200);
+  assert.equal((await h.invoke({id:'phone_discovery',action:'phone-status'})).status,200);
+  assert.equal((await h.invoke({id:'phone_challenge',action:'phone-challenge',body:{purpose:'bind',phone:'+8613800000100'}})).status,400);
   assert.deepEqual(JSON.parse(JSON.stringify(h.host.trustedOwnerProvider().snapshot())),before);
  }finally{h.dispose();}
 });
@@ -118,4 +124,81 @@ test('binding conflict preserves original cookie, while changed owner or unknown
 test('post-code HTTP timeout clears any uncertain session and never retries the authorization code',async()=>{
  const http=deferred();let exchanges=0;const h=hostRuntime({initialToken:token,huawei:true,dispatch:(url,options)=>{if(new URL(url).pathname.endsWith('/huawei/login')){exchanges++;return http.promise;}return dispatch(url,options);}});
  try{h.send({id:'network_pending',action:'huawei-login'});await h.settle();h.expire(15000);assert.equal(h.replies[0].body.code,'auth-state-unknown');http.resolve(response(200,userReply(),{'set-cookie':cookie}));await h.settle();assert.equal(exchanges,1);assert.equal(h.saves,0);assert(h.clears>0);assert.equal(h.replies.length,1);}finally{h.dispose();}
+});
+
+test('unconfirmed native phone capability responses cannot enable SMS actions',async()=>{
+ for(const body of [{capabilities:{phoneLogin:true}},{capabilities:{phoneBinding:true,phoneLogin:'true'}},
+  {capabilities:{phoneLogin:true,phoneBinding:true,unexpected:true}}]){
+  const h=hostRuntime({dispatch:()=>response(200,body)});try{
+   const result=await h.invoke({id:'phone_status',action:'phone-status'});assert.equal(result.status,503);
+   assert.notEqual(result.body.capabilities?.phoneLogin,true);
+  }finally{h.dispose();}
+ }
+});
+
+test('closing an SMS form cannot turn a competing button into an uncertain mutation or revoke the original owner',async()=>{
+ for(const action of ['phone-status','phone-challenge'])for(const next of ['login','huawei-bind']){
+  const held=deferred(),started=deferred();
+  const h=hostRuntime({initialToken:token,huawei:true,dispatch:(url,options)=>{
+   const path=new URL(url).pathname;
+   if(path.includes('/phone/')){started.resolve();return held.promise;}
+   if(path.endsWith('/auth/login'))return response(200,userReply(),{'set-cookie':cookie});
+   return dispatch(url,options);
+  }});
+  try{
+   await h.invoke({version:2,id:'owner',action:'session'});
+   const snapshot=()=>JSON.stringify(h.host.trustedOwnerProvider().snapshot()),before=snapshot();assert(before);
+   const sms=h.invoke({id:'abandoned',action,...action==='phone-challenge'?{body:{purpose:'bind',phone:'+8613800000100'}}:{}});
+   await started.promise;
+   // A public timeout is also earlier than physical completion in this case.
+   if(next==='huawei-bind'){h.expire(15000);assert.equal((await sms).status,503);}
+   const attempt=id=>{const key='reserved_'+id;if(h.host.reserveIdentity(key,next)==='waiting')return 'not-started';
+    return h.invoke({id:key,action:next,...next==='login'?{body:{username:'synthetic_a',password:'synthetic-only'}}:{}});
+   };
+   const refused=await attempt('a'.repeat(36));
+   assert.equal(refused,'not-started');assert.equal(snapshot(),before);assert.equal(h.sdkCalls.length,0);
+   held.resolve(action==='phone-status'?response(200,{capabilities:{phoneLogin:true,phoneBinding:true}}):response(400,{code:'invalid-phone-request'}));
+   await sms;await h.settle();assert.equal(snapshot(),before);
+   const accepted=await attempt('b'.repeat(36));assert.equal(accepted.status,200);
+   assert.equal(h.requests.filter(row=>row.path.endsWith(next==='login'?'/auth/login':'/huawei/bind')).length,1);
+   assert.equal(h.requests.filter(row=>row.path.includes('/phone/')).length,1);
+  }finally{held.resolve(response(503,{code:'unavailable'}));h.dispose();}
+ }
+});
+
+test('a reservation belongs to one immediate identity request in the same trusted document',async()=>{
+ const key='reserved_'+'c'.repeat(36),h=hostRuntime({initialToken:token,huawei:true,dispatch});try{
+  await h.invoke({version:2,id:'proof',action:'session'});
+  const before=JSON.stringify(h.host.trustedOwnerProvider().snapshot());
+  assert.equal(h.host.reserveIdentity(key,'huawei-bind'),'reserved');
+  assert.equal((await h.invoke({id:'between',action:'phone-status'})).status,409);
+  assert.equal((await h.invoke({id:key,action:'phone-status'})).status,409);
+  assert.equal(h.requests.length,1);assert.equal(JSON.stringify(h.host.trustedOwnerProvider().snapshot()),before);
+  assert.equal((await h.invoke({id:key,action:'huawei-bind'})).status,200);
+  assert.equal(h.requests.filter(r=>r.path.endsWith('/huawei/bind')).length,1);
+  const delivered=h.replies.length;h.send({id:key,action:'huawei-bind'});await h.settle();
+  assert.equal(h.replies.length,delivered);
+  const stale='reserved_'+'d'.repeat(36);
+  assert.equal(h.host.reserveIdentity(stale,'huawei-login'),'reserved');h.advance(2001);
+  assert.equal((await h.invoke({id:stale,action:'huawei-login'})).status,409);
+  const left='reserved_'+'e'.repeat(36);assert.equal(h.host.reserveIdentity(left,'huawei-login'),'reserved');
+  h.host.invalidate();assert.equal((await h.invoke({id:left,action:'huawei-login'})).status,409);
+  h.setFrame('https://other.invalid/');assert.equal(h.host.reserveIdentity(left,'huawei-login'),'unconfirmed');
+  assert.equal(h.sdkCalls.length,1);
+ }finally{h.dispose();}
+});
+
+test('an identity request already sent stays unconfirmed while its native completion is unknown',async()=>{
+ const held=deferred(),started=deferred();
+ const h=hostRuntime({initialToken:token,huawei:true,dispatch:(url,options)=>{
+  if(new URL(url).pathname.endsWith('/auth/login')){started.resolve();return held.promise;}return dispatch(url,options);
+ }});try{
+  await h.invoke({version:2,id:'owner',action:'session'});
+  const pending=h.invoke({id:'sent',action:'login',body:{username:'synthetic_b',password:'synthetic-only'}});
+  await started.promise;h.expire(15000);assert.equal((await pending).body.code,'auth-state-unknown');
+  assert.equal(h.host.reserveIdentity('reserved_'+'f'.repeat(36),'huawei-bind'),'unconfirmed');
+  assert(!h.host.trustedOwnerProvider().snapshot());
+  held.resolve(response(503,{code:'unavailable'}));await h.settle();
+  assert.equal(h.requests.filter(r=>r.path.endsWith('/auth/login')).length,1);assert.equal(h.sdkCalls.length,0);
+ }finally{held.resolve(response(503,{code:'unavailable'}));h.dispose();}
 });

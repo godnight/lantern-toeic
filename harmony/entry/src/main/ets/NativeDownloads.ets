@@ -16,6 +16,14 @@ function allowedBlob(name: string, mime: string): boolean {
   if (name === 'speaking-recording.m4a') return type === 'audio/mp4';
   if (name === 'speaking-recording.webm') return type === 'audio/webm';
   if (name === 'speaking-recording.wav') return type === 'audio/wav';
+  // History exports carry the recording's UTC time and file-safe ID. Leave room for the save UUID.
+  if (name.length > 218 || !/^speaking-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}(?:-\d{2}(?:-\d+)?)?Z-[a-zA-Z0-9_-]+\.(wav|m4a|webm|ogg)$/.test(name)) {
+    return false;
+  }
+  if (name.endsWith('.wav')) return ['audio/wav', 'audio/wave', 'audio/x-wav', 'audio/vnd.wave'].includes(type);
+  if (name.endsWith('.m4a')) return ['audio/mp4', 'audio/m4a', 'audio/x-m4a'].includes(type);
+  if (name.endsWith('.webm')) return type === 'audio/webm';
+  if (name.endsWith('.ogg')) return type === 'audio/ogg' || type === 'application/ogg';
   return false;
 }
 

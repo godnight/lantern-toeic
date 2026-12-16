@@ -6,7 +6,7 @@ const ts=require(path.join(root,'node_modules/typescript'));
 const {IDBFactory,IDBObjectStore}=require('fake-indexeddb');
 function load(file,imports={}){
  const exports={},code=ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
- vm.runInNewContext(code,{exports,require:name=>{assert.ok(name in imports,`Unexpected import ${name}`);return imports[name];},Date,Map,Set,Error,JSON,Promise,Object,Number,Array,DataView,Uint8Array,Uint32Array,TextEncoder,structuredClone,crypto:crypto.webcrypto},{filename:file});
+ vm.runInNewContext(code,{exports,require:name=>{if(!Object.hasOwn(imports,name))return require('./helpers/actual-source-loader.cjs').createSourceLoader({root,imports}).resolve(name,file);return imports[name];},Date,Map,Set,Error,JSON,Promise,Object,Number,Array,DataView,Uint8Array,Uint32Array,TextEncoder,structuredClone,crypto:crypto.webcrypto},{filename:file});
  return exports;
 }
 const canonical=load('lib/domain-command.ts');
@@ -214,4 +214,118 @@ test('the default new workflow database neither upgrades nor edits an existing a
  const repository=await storage.openLearningDomainRepository(scope,{factory});assert.equal((await repository.commit(command())).status,'committed');
  assert.equal(legacy.version,3);assert.deepEqual(await req(legacy.transaction('audio').objectStore('audio').get('fixture')),{privateFixture:'keep-exact'});
  assert.deepEqual((await factory.databases()).map(db=>db.name).sort(),['lantern-audio','lantern-workflow-v1']);repository.close();legacy.close();
+});
+
+async function editCurrentReceipt(factory,who,change){
+ const db=await req(factory.open('workflow-test',1));
+ try{
+  const tx=db.transaction('receipts','readwrite'),store=tx.objectStore('receipts'),key=[storage.workflowScopeKey(who),'command-1'];
+  const done=new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error??Error('fixture receipt edit aborted'));tx.onerror=()=>{};});
+  const row=await req(store.get(key));assert.ok(row);const replacement=change(row);
+  await req(store.delete(key));if(replacement)await req(store.put(replacement));await done;
+ }finally{db.close();}
+}
+
+test('a warm snapshot never accepts changed command or receipt bytes under the same cached ID and hashes',async()=>{
+ const faults=[
+  row=>({...row,command:{...row.command,payload:{...row.command.payload,intent:'changed'}}}),
+  row=>({...row,command:{...row.command,writes:row.command.writes.map(write=>({...write,value:{cursor:99}}))}}),
+  row=>({...row,receipt:{...row.receipt,revisions:row.receipt.revisions.map(item=>({...item,revision:item.revision+1}))}}),
+  row=>({...row,provenance:'unrecognised-provenance'}),
+ ];
+ for(const change of faults){
+  const factory=new IDBFactory(),repository=await open(factory);
+  try{
+   assert.equal((await repository.commit(command())).status,'committed');
+   const first=plain(await repository.readSnapshot());assert.deepEqual(plain(await repository.readSnapshot()),first);
+   await editCurrentReceipt(factory,scope,change);
+   await assert.rejects(repository.readSnapshot(),error=>error.reason==='corrupt');
+   await assert.rejects(repository.exportBackup(),error=>error.reason==='corrupt');
+   assert.equal((await repository.read('sessions','session-1')).value.cursor,1,'Failed validation never repairs or overwrites persisted state');
+  }finally{repository.close();}
+ }
+});
+
+test('changing provenance after a warm read is visible and cannot grant a replay acknowledgement',async()=>{
+ const factory=new IDBFactory(),repository=await open(factory);
+ try{
+  await repository.commit(command());await repository.readSnapshot();await repository.readSnapshot();
+  await editCurrentReceipt(factory,scope,row=>({...row,provenance:'restored-unverified'}));
+  assert.equal((await repository.readSnapshot()).commands[0].provenance,'restored-unverified');
+  assert.equal(await repository.getReceipt('command-1'),undefined);
+  assert.equal((await repository.commit(command())).reason,'reference-unverified');
+ }finally{repository.close();}
+});
+
+test('a warm receipt never accepts structured clones that stringify like valid JSON',async()=>{
+ for(const [good,bad,validation] of [
+  [null,NaN,/非有限数字/],
+  [{},new Map(),/非JSON对象/],
+  [[null],Array(1),/稀疏或扩展数组/],
+ ]){
+  assert.equal(JSON.stringify(good),JSON.stringify(bad));
+  const factory=new IDBFactory(),repository=await open(factory);
+  try{
+   const cmd=command();cmd.payload.nested=good;
+   assert.equal((await repository.commit(cmd)).status,'committed');
+   await repository.readSnapshot();await repository.readSnapshot();
+   await editCurrentReceipt(factory,scope,row=>{row.command.payload.nested=bad;return row;});
+   // The canonical validator must reject the non-JSON value before a
+   // mismatched receipt hash (the later 'corrupt' check) is even considered.
+   await assert.rejects(repository.readSnapshot(),validation);
+   assert.equal((await repository.read('sessions','session-1')).value.cursor,1);
+  }finally{repository.close();}
+ }
+});
+
+test('warm snapshots use current scoped rows rather than retaining deleted or moved receipts',async()=>{
+ const factory=new IDBFactory(),bob={kind:'web-owner',ownerId:'bob'},a=await open(factory),b=await open(factory,bob);
+ try{
+  await a.commit(command('command-1',null,1,{owner:'alice'}));await b.commit(command('command-1',null,1,{owner:'bob'}));
+  const originalA=plain(await a.readSnapshot()),originalB=plain(await b.readSnapshot());
+  assert.deepEqual(plain(await a.readSnapshot()),originalA);assert.deepEqual(plain(await b.readSnapshot()),originalB);
+  assert.equal(originalA.commands[0].command.writes[0].value.owner,'alice');assert.equal(originalB.commands[0].command.writes[0].value.owner,'bob');
+  await editCurrentReceipt(factory,scope,()=>undefined);
+  assert.equal((await a.readSnapshot()).commands.length,0);assert.deepEqual(plain(await b.readSnapshot()),originalB);
+  // Moving the raw B row to another fixture scope removes it from B's actual
+  // index query. A cached ID must not recreate either former owner's receipt.
+  await editCurrentReceipt(factory,bob,row=>({...row,scopeKey:storage.workflowScopeKey({kind:'web-owner',ownerId:'charlie'})}));
+  assert.equal((await b.readSnapshot()).commands.length,0);assert.equal((await a.readSnapshot()).commands.length,0);
+  assert.equal((await a.read('sessions','session-1')).value.owner,'alice');assert.equal((await b.read('sessions','session-1')).value.owner,'bob');
+ }finally{a.close();b.close();}
+});
+
+test('mutating returned snapshot objects cannot poison later cached snapshots or exports',async()=>{
+ const repository=await open();
+ try{
+  await repository.commit(command());const original=plain(await repository.readSnapshot()),mutable=await repository.readSnapshot();
+  mutable.commands[0].command.payload.intent='caller mutation';mutable.commands[0].receipt.revisions[0].revision=999;
+  mutable.commands[0].provenance='restored-unverified';mutable.records.sessions[0].value.cursor=999;mutable.scope.ownerId='someone-else';
+  assert.deepEqual(plain(await repository.readSnapshot()),original);assert.deepEqual(plain(await repository.exportBackup()),original);
+  assert.equal((await repository.getReceipt('command-1')).revisions[0].revision,1);
+ }finally{repository.close();}
+});
+
+test('a reopened repository validates actual receipts again and a closed repository cannot serve cached results',async()=>{
+ let validations=0;
+ const measured=load('lib/learning-domain-repository.ts',{'./domain-command':{...canonical,canonicalHash:input=>{validations++;return canonical.canonicalHash(input);}}});
+ const factory=new IDBFactory(),a=await measured.openLearningDomainRepository(scope,{factory,name:'workflow-test'});let b;
+ try{
+  await a.commit(command());validations=0;await a.readSnapshot();assert.ok(validations>0);
+  validations=0;await a.readSnapshot();assert.equal(validations,0,'Identical current bytes may reuse their completed validation');
+  a.close();await assert.rejects(a.readSnapshot(),error=>error.reason==='closed');
+  b=await measured.openLearningDomainRepository(scope,{factory,name:'workflow-test'});validations=0;await b.readSnapshot();assert.ok(validations>0,'A different open connection cannot reuse the closed connection’s validation');
+  await editCurrentReceipt(factory,scope,row=>({...row,receipt:{...row.receipt,payloadHash:'0'.repeat(64)}}));
+  await assert.rejects(b.readSnapshot(),error=>error.reason==='corrupt');
+ }finally{a.close();b?.close();}
+});
+
+test('an already warm snapshot includes newly committed receipts and the new current revision',async()=>{
+ const repository=await open();
+ try{
+  await repository.commit(command());await repository.readSnapshot();await repository.readSnapshot();
+  assert.equal((await repository.commit(command('advance-after-cache',1,2,{cursor:2}))).status,'committed');
+  const current=await repository.readSnapshot();assert.equal(current.commands.length,2);assert.equal(current.records.sessions[0].revision,2);assert.equal(current.records.sessions[0].value.cursor,2);
+  assert.deepEqual(plain(current.commands.map(row=>row.command.commandId).sort()),['advance-after-cache','command-1']);
+ }finally{repository.close();}
 });

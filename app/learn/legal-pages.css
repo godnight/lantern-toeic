@@ -23,5 +23,9 @@
 .v041-support-actions>.button{flex:1 1 150px;min-width:0;min-height:48px;white-space:normal;text-decoration:none;}
 .v041-support-notice{color:var(--ui-primary,var(--primary));font-size:.875rem;line-height:1.8;}
 .v041-support-note{font-size:.875rem;color:var(--ui-text-secondary,var(--muted-foreground));}
+.v041-app-registration{min-width:0;margin-top:20px;padding-top:16px;border-top:1px solid var(--ui-divider,var(--border));font-size:.875rem;line-height:1.8;overflow-wrap:anywhere;}
+.v041-app-registration p{margin:0;}
+.v041-app-registration a{display:inline-flex;align-items:center;max-width:100%;min-height:44px;padding:8px 0;color:var(--ui-primary,var(--primary));text-decoration:underline;white-space:normal;}
+.v041-app-registration a:focus-visible{outline:3px solid var(--ui-focus,var(--ring));outline-offset:3px;}
 @media(max-width:360px){.v041-public-info-body{padding-inline:16px;}.v041-public-route-header,.v041-public-info-header{padding-inline:10px;gap:8px;}}
 @media(prefers-reduced-motion:reduce){.v041-public-info-dialog,.v041-public-info-page *{animation:none!important;transition:none!important;scroll-behavior:auto!important;}}

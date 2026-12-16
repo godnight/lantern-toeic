@@ -34,7 +34,11 @@ function harness(componentName,initialProps,references=referenceFixture){
  imports['@/lib/word-audio-bindings-v040']={getWordAudioBindingForSnapshot:()=>null,isPrivateWordAudioBlocked:()=>false,PRIVATE_AUDIO_LABEL:'Synthetic no playback'};
  imports['@/lib/lesson-audio']={naturalAudioRegistry:{pinSelectors:async()=>({release(){}})},subscribeProductLessonAudio:()=>()=>{},productLessonAudioState:()=>({phase:'ready'})};
  imports['./word-card-reference']=require('./helpers/actual-source-loader.cjs').createSourceLoader({permitLearningAccess:true,root,imports:{'@/content/word-card-reference.json':{__esModule:true,default:references}}}).load('app/learn/word-card-reference.ts');
+ imports['@/lib/public-course-edition']=require('./helpers/actual-source-loader.cjs').createSourceLoader({root}).load('lib/public-course-edition.ts');
  imports['./v041-vocabulary.css']={};
+ // These synthetic words have no generated material in the source registry.
+ imports['@/lib/ai-content-provenance']={getWordAiDisclosure:()=>null};
+ imports['./ai-origin-label']={AiContentLabel:()=>null};
  imports['./plan-editor-state']=require('./helpers/actual-source-loader.cjs').createSourceLoader({permitLearningAccess:true,root,imports,globals:{document:{activeElement:null},HTMLElement:class HTMLElement{},requestAnimationFrame:fn=>fn()}}).load('app/learn/plan-editor-state.tsx');
  vm.runInNewContext(code,{exports:componentExports,require:name=>{assert.ok(name in imports,name);return imports[name];},Set,Map,Date,Number,Math,JSON,Error,Promise,URL,Blob,setTimeout,clearTimeout,document:{createElement:()=>{const anchor={click(){downloads.push({href:anchor.href,download:anchor.download});}};return anchor;}}});
  function render(){cursor=0;tree=componentExports[componentName](props);const pending=effects;effects=[];pending.forEach(fn=>fn());return tree;}
@@ -44,7 +48,8 @@ function harness(componentName,initialProps,references=referenceFixture){
 }
 
 test('word audio feedback has its own target beside the reading scroller',()=>{
- const h=harness('VocabularyStudyCard',{workflow:controller({activeSession:session()}),theme:'paper'});
+ const active=session();
+ const h=harness('VocabularyStudyCard',{workflow:controller({activeSession:active}),theme:'paper'});
  const middle=nodes(h.tree,n=>n.props?.className==='phase2-word-middle')[0];
  assert.ok(middle,'The fixed middle region exists');
  const children=Array.isArray(middle.props.children)?middle.props.children:[middle.props.children];
@@ -54,6 +59,9 @@ test('word audio feedback has its own target beside the reading scroller',()=>{
  assert.ok(audio,'The word player is retained');
  const rendered=audio.props.renderFeedback('synthetic status');
  assert.equal(rendered.type,'portal');assert.equal(rendered.props.target,target);assert.equal(rendered.props.children,'synthetic status');
+ active.currentStep.receipt=receipt;h.render();
+ const players=nodes(h.tree,n=>n.type==='audio');assert.deepEqual(players.map(player=>player.props.mode),['word','example']);
+ for(const player of players){const feedback=player.props.renderFeedback(player.props.mode);assert.equal(feedback.props.target,target);assert.equal(feedback.props.children,player.props.mode);}
  h.unmount();
 });
 
@@ -86,9 +94,41 @@ test('Sunday calendar and future estimates deduct only actual new learning, incl
  projection.plan={...projection.plan,goal:1,weekdays:[]};assert.equal(h.exports.planCalendarWeek(projection)[6].estimatedNew,0);h.unmount();
 });
 
+test('today waits without a warning or task, preserves a readable refresh and clears it on owner change',()=>{
+ const h=harness('TodayVocabularyTask',{workflow:controller({ready:false,projection:null}),compact:true,onOpen(){}});
+ function pending(){
+  assert.equal(h.tree.props['aria-busy'],true);
+  assert.equal(nodes(h.tree,n=>n.type?.name==='TodayWordPlaceholder').length,1);
+  assert.equal(nodes(h.tree,n=>n.type==='button'||n.props?.className==='phase2-vocab-alert').length,0);
+  assert.doesNotMatch(text(h.tree),/新学|已保存|开始背词|今日已完成/);
+ }
+ pending();
+ h.update({workflow:controller()});assert.ok(h.button('开始背词'));assert.equal(h.tree.props['aria-busy'],undefined);
+ h.update({workflow:controller({refreshing:true})});assert.equal(h.button('开始背词').props.disabled,true);assert.match(text(h.tree),/新学/);
+ h.update({workflow:controller({scopeKey:'owner-b',ready:false,projection:null})});pending();
+ h.unmount();
+});
+
 test('unreadable workflow shows recovery without invented zero tasks or a start command',()=>{
  let starts=0;const workflow=controller({ready:false,error:'IndexedDB 已阻止读取',projection:null,startGroup:async()=>{starts++;return {status:'applied'};}});
  const h=harness('TodayVocabularyTask',{workflow,onOpen(){}});assert.match(text(h.tree),/IndexedDB 已阻止读取/);assert.doesNotMatch(text(h.tree),/待学新词|今日已完成/);assert.equal(h.button('开始今日词组'),undefined);assert.equal(starts,0);h.unmount();
+});
+
+test('a slow plan read cannot seed a default draft, and rechecks retain edits and the original revision',async()=>{
+ const saves=[],workflow=controller({ready:false,projection:null});
+ const h=harness('VocabularyPlanEditor',{workflow,onLeave(){},onSaved(){}});
+ const daily=()=>nodes(h.tree,n=>n.type==='input'&&n.props.type==='number')[1];
+ assert.equal(daily(),undefined);assert.equal(nodes(h.tree,n=>n.type==='form').length,0);
+ h.update({workflow:{...workflow,error:'读取失败'}});assert.ok(h.button('重新读取'));assert.equal(daily(),undefined);
+ const saved=controller({savePlan:async(draft,revision)=>{saves.push([draft.dailyNew,revision]);return {status:'conflict'};}});
+ saved.projection.plan={...plan,revision:5,dailyNew:100};
+ h.update({workflow:{...saved,refreshing:true}});assert.equal(daily(),undefined);
+ h.update({workflow:saved});assert.equal(daily().props.value,100);
+ daily().props.onChange({target:{value:'80'}});h.render();
+ h.update({workflow:{...saved,projection:{...saved.projection,plan:{...plan,revision:6,dailyNew:90}}}});
+ assert.equal(daily().props.value,80);
+ nodes(h.tree,n=>n.type==='form')[0].props.onSubmit({preventDefault(){}});await h.flush();
+ assert.deepEqual(saves,[[80,5]]);assert.ok(h.button('重新读取核对'));h.unmount();
 });
 
 test('the first plan has editable defaults and is not saved merely by opening the editor',async()=>{
@@ -113,22 +153,67 @@ test('learned quiet can explicitly join review; candidate actions never mark lea
  workflow.candidateStatus=()=> 'today-reviewed';h.render();assert.equal(h.button('今日已复习').props.disabled,true);h.click('今日已复习');await h.flush();assert.equal(calls.length,1);h.unmount();
 });
 
-test('all reference phonetics stay visible before and after each rating; etymology is revealed only after saving',async()=>{
+test('one reading region keeps phonetics and folded etymology after saving without a source disclosure',async()=>{
  for(const [rating,label] of [['known','认识'],['fuzzy','模糊'],['forgotten','忘记']]){
   const active=session(),snapshot=JSON.stringify(active.currentStep.word),calls=[];
   const workflow=controller({activeSession:active,submitRating:async value=>{calls.push(value);active.currentStep.receipt={...receipt,rawRating:value};return {status:'applied'};}});
   const h=harness('VocabularyStudyCard',{workflow,theme:'paper'});
   const phonetic=()=>nodes(h.tree,node=>node.props?.className==='word-phonetic')[0];
+  const reading=nodes(h.tree,node=>node.props?.className==='phase2-word-content')[0];
+  assert.equal(reading.props.role,'region');assert.equal(reading.props.tabIndex,0);
+  assert.equal(nodes(reading,node=>node.props?.className==='phase2-word-header').length,1);
+  assert.equal(nodes(h.tree,node=>node.props?.className==='phase2-word-header')[0].props.ref,undefined,'The heading must not introduce another scroll ref');
+  const heading=nodes(reading,node=>node.props?.className==='v041-word-heading')[0];
+  const headword=nodes(heading,node=>node.type==='audio'&&node.props.mode==='word')[0];
+  assert.equal(headword.props.text,word.word);assert.equal(headword.props.buttonText,undefined);
+  assert.equal(nodes(h.tree,node=>node.type==='audio'&&node.props.mode==='example').length,0);
   assert.equal(text(phonetic()),'/qa-primary/ · /qa-variant/');
   assert.doesNotMatch(text(h.tree),/合成构词资料_QUIET|参考来源/);
   h.click(label);await h.flush();
   assert.deepEqual(calls,[rating]);assert.equal(text(phonetic()),'/qa-primary/ · /qa-variant/');
-  assert.match(text(h.tree),/词源与构词参考.*合成构词资料_QUIET/);
-  assert.doesNotMatch(text(h.tree),/参考来源|合成词典来源|合成测试来源/);
-  assert.equal(nodes(h.tree,node=>node.type==='details'&&node.props.className?.includes('phase2-word-reference-sources')).length,0);
+  assert.match(text(h.tree),/词源.*合成构词资料_QUIET/);
+  const etymology=nodes(h.tree,node=>node.type==='details'&&node.props.className==='phase2-word-etymology')[0];
+  assert.ok(etymology);assert.notEqual(etymology.props.open,true,'Etymology starts collapsed');
+  assert.equal(etymology.props['aria-label'],'词源与构词参考');
+  assert.equal(text(nodes(etymology,node=>node.type==='summary')[0]),'词源');
+  assert.equal(nodes(h.tree,node=>node.props?.className==='phase2-word-reference-sources').length,0);
+  assert.doesNotMatch(text(h.tree),/来源与许可|合成词典来源|合成测试来源/);
+  const exampleRow=nodes(h.tree,node=>node.props?.className==='phase2-word-example')[0];
+  const example=nodes(exampleRow,node=>node.type==='audio'&&node.props.mode==='example')[0];
+  assert.equal(example.props.buttonText,undefined);assert.equal(example.props.text,word.example);
+  const footer=nodes(h.tree,node=>node.type==='footer')[0];
+  assert.equal(nodes(footer,node=>node.type==='audio').length,0);
   assert.equal(JSON.stringify(active.currentStep.word),snapshot,'Display enrichment changed the saved word');
   h.unmount();
  }
+});
+
+test('a word with only phonetic sources shows neither source disclosure nor invented etymology',async()=>{
+ const references=structuredClone(referenceFixture);
+ delete references.entries.quiet.etymology;delete references.entries.quiet.etymologySource;
+ const active=session();active.currentStep.word={...word,collocation:'keep quiet'};
+ const snapshot=JSON.stringify(active.currentStep.word),calls=[];
+ const workflow=controller({activeSession:active,submitRating:async rating=>{calls.push(rating);active.currentStep.receipt={...receipt,rawRating:rating};return {status:'applied'};}});
+ const h=harness('VocabularyStudyCard',{workflow,theme:'paper'},references);
+ assert.match(text(h.tree),/qa-primary/);
+ assert.equal(nodes(h.tree,node=>node.props?.className==='phase2-word-reference-sources').length,0);
+ assert.doesNotMatch(text(h.tree),/来源与许可|合成词典来源|合成测试来源|keep quiet/);
+ h.click('认识');await h.flush();
+ assert.deepEqual(calls,['known']);
+ const meaning=nodes(h.tree,node=>node.props?.className==='phase2-word-meaning')[0];
+ const sources=nodes(meaning,node=>node.type==='details'&&node.props.className==='phase2-word-reference-sources')[0];
+ assert.equal(sources,undefined);
+ assert.equal(nodes(meaning,node=>node.props?.className==='phase2-word-etymology').length,0);
+ assert.doesNotMatch(text(meaning),/合成构词资料_QUIET|词源/);
+ assert.doesNotMatch(text(meaning),/来源与许可|合成词典来源|合成测试来源/);
+ const children=meaning.props.children.filter(Boolean);
+ assert.equal(children[1].props.className,'phase2-word-example');
+ assert.equal(text(children[2]),word.translation);assert.equal(text(children[3]),'keep quiet');assert.equal(children.length,4);
+ assert.equal(JSON.stringify(active.currentStep.word),snapshot);
+ active.currentStep={...active.currentStep,id:'next-word',receipt:undefined};h.render();
+ assert.equal(nodes(h.tree,node=>node.props?.className==='phase2-word-reference-sources').length,0);
+ assert.doesNotMatch(text(h.tree),/来源与许可|合成词典来源/);
+ h.unmount();
 });
 
 test('existing word reference fields retain priority without modifying the snapshot',()=>{
@@ -147,7 +232,7 @@ test('reference lookup changes with the exact headword and does not stem or inve
  active.currentStep={...active.currentStep,id:'step-next',word:{...word,id:'available',word:'available'},receipt:undefined};h.render();
  assert.match(text(h.tree),/qa-next/);assert.doesNotMatch(text(h.tree),/qa-primary|合成构词资料_QUIET|合成构词资料_AVAILABLE/);
  active.currentStep={...active.currentStep,id:'step-missing',word:{...word,word:'quietly'},receipt};h.render();
- assert.match(text(h.tree),/暂无音标/);assert.doesNotMatch(text(h.tree),/qa-primary|词源与构词参考|参考来源/);
+ assert.match(text(h.tree),/暂无音标/);assert.doesNotMatch(text(h.tree),/qa-primary|词源|来源与许可/);
  h.unmount();
 });
 
@@ -173,7 +258,7 @@ test('noun-scoped resume references do not leak into verbs or override unrelated
  for(const pos of ['动词','v.','n./v.']){
   const active=session();active.currentStep.word={...word,id:'other-resume',word:'resume',pos,meaning:'继续',phonetics:[]};active.currentStep.receipt=receipt;
   const h=harness('VocabularyStudyCard',{workflow:controller({activeSession:active}),theme:'paper'},references);
-  assert.match(text(h.tree),/暂无音标/);assert.doesNotMatch(text(h.tree),/qa-reviewed-noun|合成名词来源_简历|词源与构词参考/);
+  assert.match(text(h.tree),/暂无音标/);assert.doesNotMatch(text(h.tree),/qa-reviewed-noun|合成名词来源_简历|词源/);
   active.currentStep.word.phonetics=['/qa-own-verb/'];h.render();assert.match(text(h.tree),/qa-own-verb/);assert.doesNotMatch(text(h.tree),/qa-reviewed-noun/);h.unmount();
  }
  const active=session();active.currentStep.word={...word,id:'other-noun',word:'resume',pos:'n.',meaning:'摘要',phonetics:['/qa-own-noun/']};active.currentStep.receipt=receipt;
@@ -213,8 +298,7 @@ test('reading position survives same-word save and retry; only the next word res
  const h=harness('VocabularyStudyCard',{workflow,theme:'hollow'});
  const content=nodes(h.tree,node=>node.props?.className==='phase2-word-content')[0].props.ref;
  const header=nodes(h.tree,node=>node.props?.className==='phase2-word-header')[0];
- assert.equal(header.props.role,'region');assert.equal(header.props['aria-label'],'单词及音标');assert.equal(header.props.tabIndex,0);
- const headerScroll=header.props.ref;headerScroll.current={scrollTop:85};
+ assert.equal(header.props['aria-label'],'单词及音标');assert.equal(header.props.ref,undefined);assert.equal(header.props.tabIndex,undefined);
  const heading=nodes(h.tree,node=>node.type==='h2'&&node.props.className==='phase2-current-word')[0].props.ref;
  let revealFocusCalls=0,cardScrollCalls=0,headingTop=100;
  const document={defaultView:{innerHeight:640,scrollBy:options=>{assert.equal(options.behavior,'instant');assert.equal(options.top,92);cardScrollCalls++;}},querySelectorAll:()=>[]};
@@ -222,10 +306,10 @@ test('reading position survives same-word save and retry; only the next word res
  const sessionRoot={querySelector:selector=>{assert.equal(selector,'.phase2-word-session-heading');return sessionHeading;}};
  const closest=selector=>{assert.equal(selector,'.phase2-vocabulary-session');return sessionRoot;};
  content.current={ownerDocument:document,scrollTop:137,focus:()=>{revealFocusCalls++;},closest};let focusCalls=0;heading.current={focus:options=>{assert.equal(options.preventScroll,true);focusCalls++;},getBoundingClientRect:()=>({top:headingTop,bottom:headingTop+40}),closest};
- h.click('模糊');await h.flush();assert.equal(content.current.scrollTop,137);assert.equal(headerScroll.current.scrollTop,85);
- h.click('模糊');await h.flush();assert.equal(content.current.scrollTop,137);assert.equal(headerScroll.current.scrollTop,85);assert.equal(focusCalls,0);assert.equal(revealFocusCalls,1);assert.equal(cardScrollCalls,0);
+ h.click('模糊');await h.flush();assert.equal(content.current.scrollTop,137);
+ h.click('模糊');await h.flush();assert.equal(content.current.scrollTop,137);assert.equal(focusCalls,0);assert.equal(revealFocusCalls,1);assert.equal(cardScrollCalls,0);
  active.currentStep={...active.currentStep,id:'next-word',word:{...word,id:'available',word:'available',meaning:'可用的'},receipt:undefined};
- h.render();assert.equal(content.current.scrollTop,0);assert.equal(headerScroll.current.scrollTop,0);assert.equal(focusCalls,1);assert.equal(cardScrollCalls,0);
+ h.render();assert.equal(content.current.scrollTop,0);assert.equal(focusCalls,1);assert.equal(cardScrollCalls,0);
  headingTop=-40;active.currentStep={...active.currentStep,id:'offscreen-word'};h.render();assert.equal(cardScrollCalls,1);assert.equal(focusCalls,2);
  h.update({overlayBlocked:true});active.currentStep={...active.currentStep,id:'overlay-word'};h.render();assert.equal(cardScrollCalls,1);assert.equal(focusCalls,2);
  assert.doesNotMatch(text(h.tree),/安静的；轻声的|可用的/);h.unmount();

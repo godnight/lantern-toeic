@@ -154,18 +154,21 @@ async function snapshot(condition, wordIndex, phase, extra = {}) {
     };
     return {card: rect(document.querySelector('.v045-stable-word-card')),
       controls: rect(document.querySelector('.phase2-word-controls')),
-      buttons: [...document.querySelectorAll('.phase2-word-controls .button')].map(element => ({text: element.textContent.trim(), rect: rect(element)})),
+      buttons: [...document.querySelectorAll('.phase2-rating-actions .button,.phase2-revealed-actions .button')].map(element => ({text: element.textContent.trim(), rect: rect(element)})),
+      audioButtons: [...content.querySelectorAll('.speech-audio-icon')].map(element => ({label:element.getAttribute('aria-label'), rect:rect(element)})),
+      exampleVisible: !!content.querySelector('.phase2-word-example'),
       content: {rect: rect(content), scrollTop: content.scrollTop, scrollHeight: content.scrollHeight, clientHeight: content.clientHeight},
       viewport: {width: innerWidth, height: innerHeight, documentWidth: document.documentElement.scrollWidth, bodyWidth: document.body.scrollWidth,
         scrollY, visualHeight: visualViewport?.height ?? innerHeight},
-      typography: {root: typography('html'), heading: typography('.phase2-current-word'), meaning: typography('.phase2-word-meaning'), action: typography('.phase2-word-controls .button')},
+      typography: {root: typography('html'), heading: typography('.phase2-current-word'), meaning: typography('.phase2-word-meaning'), action: typography('.phase2-rating-actions .button,.phase2-revealed-actions .button')},
       focus: {tag: document.activeElement?.tagName, className: document.activeElement?.className || ''}};
   });
   assert.ok(value.card && value.controls, 'Missing actual card or controls');
   assert.ok(value.viewport.documentWidth <= value.viewport.width + 1 && value.viewport.bodyWidth <= value.viewport.width + 1,
     'Horizontal document overflow: ' + JSON.stringify(value.viewport));
   assert.ok(value.content.clientHeight >= 24, 'No usable reading slot: ' + JSON.stringify(value.content));
-  for (const button of value.buttons) assert.ok(button.rect.width >= 44 && button.rect.height >= 44, 'Button below44px: ' + JSON.stringify(button));
+  assert.equal(value.audioButtons.length,value.exampleVisible?2:1,'Each visible audio source has one icon');
+  for (const button of [...value.buttons,...value.audioButtons]) assert.ok(button.rect.width >= 44 && button.rect.height >= 44, 'Button below44px: ' + JSON.stringify(button));
   if (value.buttons.length === 3) {
     assert.ok(Math.max(...value.buttons.map(button => button.rect.width)) - Math.min(...value.buttons.map(button => button.rect.width)) <= 1, 'Unequal rating widths');
     assert.ok(Math.max(...value.buttons.map(button => button.rect.height)) - Math.min(...value.buttons.map(button => button.rect.height)) <= 1, 'Unequal rating heights');
@@ -209,7 +212,7 @@ async function screenshot(condition, suffix) {
   report.screenshots.push({condition: condition.id, file: name, bytes: bytes.length, sha256: digest(bytes)});
 }
 async function reachControls() {
-  const button=page.locator('.phase2-word-controls .button').first();
+  const button=page.locator('.phase2-rating-actions .button,.phase2-revealed-actions .button').first();
   const readHit=()=>button.evaluate(element => {
     const r = element.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
     const target = document.elementFromPoint(x, y);
@@ -314,12 +317,14 @@ async function inputPreparationControl(condition) {
   return control;
 }
 async function audioStatusPressure(condition, wordIndex, reference, preserveReading = false) {
-  const feedback = page.locator('.phase2-word-audio-feedback > .speech-audio-feedback');
-  assert.equal(await feedback.count(), 1, 'Actual SpeechPlayer status slot missing');
+  const feedbackSlots = page.locator('.phase2-word-audio-feedback > .speech-audio-feedback');
+  const playerCount=await page.locator('.phase2-word-content .speech-audio').count();
+  assert.ok(playerCount>=1,'Actual word player missing');
+  assert.equal(await feedbackSlots.count(),playerCount,'Each actual player retains its feedback target');
   // A growing status above the text may change scrollTop to preserve its visual anchor.
   // Compare the same teaching paragraph in the viewport, including after clearing status.
   const readingAnchor = () => page.locator('.phase2-word-content').evaluate(element => {
-    const paragraph = element.querySelector('.phase2-word-etymology > p') || element.querySelector('.phase2-word-meaning > p:last-child');
+    const paragraph = element.querySelector('.phase2-word-etymology > p') || element.querySelector('.phase2-word-meaning > p:last-of-type');
     const rect = paragraph.getBoundingClientRect();
     return {text: paragraph.textContent, top: rect.top, bottom: rect.bottom};
   });
@@ -332,12 +337,13 @@ async function audioStatusPressure(condition, wordIndex, reference, preserveRead
     assert.ok(Math.abs(row.readingAnchor.topDelta) <= 2 && Math.abs(row.readingAnchor.bottomDelta) <= 2,
       'Audio status moved the current reading paragraph in the viewport');
   };
-  for (const [phase, message] of [['loading', '正在准备音频…'], ['error', '合成音频失败：请稍后重试。此处仅验证较长错误文字不撑动卡片和操作位。'], ['replay', '合成重播状态：音频已更新，请从头播放。']]) {
+  for(let playerIndex=0;playerIndex<playerCount;playerIndex++)for (const [phase, message] of [['loading', '正在准备音频…'], ['error', '合成音频失败：请稍后重试。此处仅验证较长错误文字不撑动卡片和操作位。'], ['replay', '合成重播状态：音频已更新，请从头播放。']]) {
+    const feedback=feedbackSlots.nth(playerIndex);
     await feedback.evaluate((element, message) => {
       const span = document.createElement('span'); span.dataset.qaSyntheticAudio = 'true';
       span.setAttribute('role', message.includes('失败') ? 'alert' : 'status'); span.textContent = message; element.append(span);
     }, message);
-    const actual = await snapshot(condition, wordIndex, `synthetic-audio-${phase}`, {syntheticAudioStateOnly: true});
+    const actual = await snapshot(condition, wordIndex, `synthetic-audio-${phase}`, {syntheticAudioStateOnly: true,playerIndex});
     stable(reference, actual);
     await assertReadingAnchor(actual);
     await feedback.locator('[data-qa-synthetic-audio]').evaluateAll(elements => elements.forEach(element => element.remove()));
@@ -393,44 +399,88 @@ async function assertWordReference(word, revealed) {
   assert.ok(!layout.lineClamp || layout.lineClamp === 'none', 'Phonetics were line-clamped');
   assert.notEqual(layout.overflow, 'hidden', 'Phonetics were clipped');
   const etymology = page.locator('.phase2-word-etymology');
+  const sources=page.locator('.phase2-word-reference-sources');
+  assert.equal(await sources.count(),0,'Ordinary word cards omit the source disclosure');
   assert.equal(await etymology.count(), revealed && word.etymology ? 1 : 0, 'Etymology revealed before a confirmed rating or missing after it');
-  if(revealed && word.etymology) assert.equal((await etymology.locator('p').innerText()).trim(), word.etymology.trim());
+  if(revealed && word.etymology){
+    assert.equal(await etymology.evaluate(element=>element.tagName),'DETAILS');
+    assert.equal(await etymology.evaluate(element=>element.open),false,'Etymology must be collapsed for each new word');
+    assert.equal((await etymology.locator(':scope > p').textContent()).trim(),word.etymology.trim());
+    assert.equal(await etymology.locator(':scope > p').isVisible(),false,'Collapsed teaching detail leaked into the reading area');
+  }
 }
 async function assertScrollableWordHeader(word) {
-  const header = page.getByRole('region', {name: '单词及音标', exact: true});
+  const header = page.getByRole('region', {name: '单词内容', exact: true});
   const before = await header.evaluate(element => ({height:element.clientHeight, full:element.scrollHeight}));
-  assert.ok(before.height > 0, 'Word header has no reading area');
+  assert.ok(before.height > 0, 'Word has no unified reading area');
+  assert.equal(await header.locator('.phase2-word-header').evaluate(element=>element.scrollTop),0,'Word header must not own another scrolling position');
   await header.evaluate(element => element.focus({preventScroll:true}));
   const waitForEdge = edge => waitForWordHeaderEdge(page,header,edge,word.word);
   if(before.full > before.height + 1){await page.keyboard.press('End');await waitForEdge('end');}
   const end = await header.evaluate(element => {
-    const phonetic = element.querySelector('.word-phonetic'), h = element.getBoundingClientRect(), p = phonetic.getBoundingClientRect();
+    const phonetic = element.querySelector('.word-phonetic'), last=element.querySelector('.phase2-word-prompt');
+    const h = element.getBoundingClientRect(), p = phonetic.getBoundingClientRect(),r=last.getBoundingClientRect();
+    const hit=document.elementFromPoint(r.left+2,Math.min(r.bottom-2,h.bottom-2));
     return {scrollTop:element.scrollTop, max:element.scrollHeight-element.clientHeight, headerFocused:document.activeElement===element,
-      phoneticBottom:p.bottom, headerBottom:h.bottom, phoneticText:phonetic.textContent.trim()};
+      phoneticBottom:p.bottom, headerBottom:h.bottom, phoneticText:phonetic.textContent.trim(),lastBottom:r.bottom,lastHit:hit===last||last.contains(hit)};
   });
-  assert.equal(end.headerFocused, true, 'Keyboard focus left the word header: '+JSON.stringify({word:word.word,...end}));
-  assert.ok(end.scrollTop >= end.max - 2, 'Keyboard cannot reach the end of the word header: '+JSON.stringify({word:word.word,...end}));
+  assert.equal(end.headerFocused, true, 'Keyboard focus left the reading area: '+JSON.stringify({word:word.word,...end}));
+  assert.ok(end.scrollTop >= end.max - 2, 'Keyboard cannot reach the end of the reading area: '+JSON.stringify({word:word.word,...end}));
   assert.ok(end.phoneticBottom <= end.headerBottom + 2, 'End of the phonetic text is not reachable: '+JSON.stringify({word:word.word,...end}));
+  assert.ok(end.lastBottom<=end.headerBottom+2&&end.lastHit,'End of the reading text is not reachable: '+JSON.stringify({word:word.word,...end}));
   assert.equal(end.phoneticText, word.phonetics.length ? word.phonetics.join(' · ') : '暂无音标');
   if(before.full > before.height + 1){await page.keyboard.press('Home');await waitForEdge('start');}
   const first = await header.evaluate(element => {
-    const title = element.querySelector('.phase2-current-word'), button = element.querySelector('.speech-audio-icon');
-    const h=element.getBoundingClientRect(), t=title.getBoundingClientRect(), b=button?.getBoundingClientRect();
-    const hit=b&&document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);
+    const title = element.querySelector('.phase2-current-word');
+    const h=element.getBoundingClientRect(), t=title.getBoundingClientRect();
     return {scrollTop:element.scrollTop, title: title.textContent.trim(), titleTop:t.top, headerTop:h.top,
-      headerFocused:document.activeElement===element, focus:document.activeElement?.className||document.activeElement?.tagName,
-      audioHit:!!button&&(hit===button||button.contains(hit))};
+      headerFocused:document.activeElement===element, focus:document.activeElement?.className||document.activeElement?.tagName};
   });
   assert.ok(first.scrollTop <= 2 && first.titleTop >= first.headerTop - 1, 'Keyboard cannot return to the start of the word: '+JSON.stringify({word:word.word,...first}));
-  assert.equal(first.headerFocused, true, 'Keyboard focus left the word header: '+JSON.stringify({word:word.word,...first}));
+  assert.equal(first.headerFocused, true, 'Keyboard focus left the reading area: '+JSON.stringify({word:word.word,...first}));
   assert.equal(first.title, word.word);
-  assert.equal(first.audioHit, true, 'Word audio button is not reachable after returning to the start: '+JSON.stringify({word:word.word,...first}));
+  await assertInlineAudio(false);
   await page.locator('.phase2-current-word').evaluate(element => element.focus({preventScroll:true}));
+}
+async function assertInlineAudio(hasExample) {
+  const header=page.locator('.v041-word-heading .speech-audio-icon');
+  const example=page.locator('.phase2-word-example .speech-audio-icon');
+  assert.equal(await header.count(),1);
+  assert.equal(await example.count(),hasExample?1:0);
+  for(const [button,label] of [[header,'播放 单词发音'],...(hasExample?[[example,'播放 例句']]:[])]){
+    assert.equal(await button.getAttribute('aria-label'),label);
+    assert.equal((await button.textContent()).trim(),'');
+    const accessible=await button.evaluate(el=>{
+      const reader=el.closest('.phase2-word-content'),top=reader.scrollTop,pageTop=scrollY;
+      try{
+        el.scrollIntoView({block:'center',behavior:'instant'});
+        const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+        return r.width>=44&&r.height>=44&&(hit===el||el.contains(hit));
+      }finally{reader.scrollTop=top;window.scrollTo({top:pageTop,behavior:'instant'});}
+    });
+    assert.ok(accessible,'Inline audio icon is not reachable: '+label);
+  }
+}
+async function openWordReferences(condition,index,reference){
+  const etymology=page.locator('.phase2-word-etymology');
+  if(await etymology.count()){
+  const summary=etymology.locator(':scope > summary');
+  await summary.evaluate(element=>{
+    const reading=element.closest('.phase2-word-content'),r=element.getBoundingClientRect(),a=reading.getBoundingClientRect();
+    reading.scrollTop+=r.top-a.top;
+  });
+  await visiblePointerClick(summary,condition,index,'open-etymology',reference);
+  assert.equal(await etymology.evaluate(element=>element.open),true,'Real summary click did not expand the reference');
+  assert.equal(await etymology.locator(':scope > p').isVisible(),true);
+  stable(reference,await snapshot(condition,index,'etymology-open'));
+  }
+  assert.equal(await page.locator('.phase2-word-reference-sources').count(),0);
 }
 async function runCondition(config) {
   const condition = {...config, status: 'RUNNING', geometry: [], flow: []}; report.conditions.push(condition);
   await openFixturePage({...config, prepareControls: config.id !== 'hollow-390'});
   const first = await snapshot(condition, 0, 'before');
+  await assertInlineAudio(false);
   await screenshot(condition, 'before');
   await audioStatusPressure(condition, 0, first);
   for (let index = 0; index < 10; index++) {
@@ -475,6 +525,7 @@ async function runCondition(config) {
     assert.ok((await page.locator('.phase2-word-meaning').innerText()).includes(word.answerMarker));
     await assertWordReference(word, true);
     const revealed = await snapshot(condition, index, 'revealed'); stable(first, revealed);
+    await assertInlineAudio(Boolean(await page.locator('.phase2-word-example .interactive-example').count()));
     assert.equal(await page.evaluate(() => document.activeElement?.matches('.phase2-word-content')), true,
       'First confirmed reveal lost focus instead of moving to the reading region');
     if (config.id === 'hollow-390' && index === 0) {
@@ -488,15 +539,14 @@ async function runCondition(config) {
           containsPoint(meaning, m.left + 2, Math.max(area.top + 1, m.top + 1));
         const headerVisible = ['.phase2-current-word','.word-phonetic'].every(selector => {
           const target = head?.querySelector(selector); if (!target) return false;
-          const r = target.getBoundingClientRect(), h = head.getBoundingClientRect();
-          return r.top >= Math.max(0, h.top) - 1 && r.bottom <= Math.min(innerHeight, h.bottom) + 1;
+          const r = target.getBoundingClientRect();
+          return r.top >= Math.max(0, area.top) - 1 && r.bottom <= Math.min(innerHeight, area.bottom) + 1 &&
+            containsPoint(target,r.left+r.width/2,r.top+r.height/2);
         });
         const button = element.querySelector('.phase2-word-example .speech-audio-icon');
         if (!button) return {initiallyVisible, headerVisible, exampleAudioHit:false};
-        const before = button.getBoundingClientRect();
-        element.scrollTop += Math.max(0, before.bottom - area.bottom + 1);
         const r = button.getBoundingClientRect();
-        const exampleAudioHit = r.top >= area.top - 1 && r.bottom <= area.bottom + 1 &&
+        const exampleAudioHit = r.width>=44&&r.height>=44&&r.top >= 0 && r.bottom <= innerHeight &&
           containsPoint(button, r.x + r.width / 2, r.y + r.height / 2);
         const translation = element.querySelector('.phase2-word-meaning > p.muted');
         if (!translation) return {initiallyVisible, headerVisible, exampleAudioHit, translationHit:false};
@@ -512,16 +562,40 @@ async function runCondition(config) {
       condition.typicalFirstScreen = visible;
       await screenshot(condition, 'typical-revealed-first-screen');
     }
-    const reading = await page.locator('.phase2-word-content').evaluate(element => {
+    await openWordReferences(condition,index,first);
+    const reading = await page.locator('.phase2-word-content').evaluate((element,finalMarker) => {
+      const translation=[...element.querySelectorAll('.phase2-word-meaning > p')].find(node=>node.textContent.includes(finalMarker));
+      if(!translation)throw new Error('Actual translation is missing');
+      const area=element.getBoundingClientRect(),translationBefore=translation.getBoundingClientRect();
+      element.scrollTop+=translationBefore.bottom-area.bottom+4;
+      const translationRect=translation.getBoundingClientRect(),translationRange=document.createRange();
+      const translationText=translation.firstChild;
+      translationRange.setStart(translationText,Math.max(0,translationText.length-1));translationRange.setEnd(translationText,translationText.length);
+      const translatedGlyph=translationRange.getBoundingClientRect(),translationTarget=document.elementFromPoint(translatedGlyph.x+translatedGlyph.width/2,translatedGlyph.y+translatedGlyph.height/2);
+      const translationVisible=translatedGlyph.top>=area.top-1&&translatedGlyph.bottom<=area.bottom+1&&
+        (translationTarget===translation||translation.contains(translationTarget));
       element.scrollTop = element.scrollHeight;
-      const last = element.querySelector('.phase2-word-etymology > p') || element.querySelector('.phase2-word-meaning > p:last-child');
+      const last = element.querySelector('.phase2-word-etymology > p') || element.querySelector('.phase2-word-meaning > p:last-of-type');
       const r = element.getBoundingClientRect(), l = last.getBoundingClientRect();
+      // A collapsed source summary can follow the etymology. Bring the final
+      // teaching line itself into the single reader, without moving the page.
+      if(l.bottom<r.bottom-4)element.scrollTop-=r.bottom-4-l.bottom;
+      const end=last.getBoundingClientRect(),range=document.createRange();
+      const walker=document.createTreeWalker(last,NodeFilter.SHOW_TEXT);let node,tail;
+      while(node=walker.nextNode())if(node.textContent.trim())tail=node;
+      if(tail)range.setStart(tail,Math.max(0,tail.length-1));
+      if(tail)range.setEnd(tail,tail.length);
+      const glyph=tail?range.getBoundingClientRect():end;
+      const target=document.elementFromPoint(glyph.x+glyph.width/2,Math.min(glyph.bottom-1,r.bottom-1));
       return {scrollTop: element.scrollTop, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight,
-        lastText: last.textContent, lastBottom: l.bottom, contentBottom: r.bottom, lastHeight: l.height};
-    });
+        translationVisible,translationText:translation.textContent,translationBottom:translationRect.bottom,
+        lastText: last.textContent, lastBottom: end.bottom, contentBottom: r.bottom, lastHeight: end.height,
+        lastLineVisible:glyph.top>=r.top-1&&glyph.bottom<=r.bottom+1,lastHit:target===last||last.contains(target)};
+    },word.finalMarker);
     assert.ok((await page.locator('.phase2-word-meaning').innerText()).includes(word.finalMarker));
-    assert.ok(reading.lastText.includes(word.etymology || word.finalMarker));
-    assert.ok(reading.lastBottom <= reading.contentBottom + 2 && reading.lastHeight > 0, 'Last teaching text cannot be scrolled into reading slot');
+    assert.ok(reading.translationText.includes(word.finalMarker)&&reading.translationVisible,'Translation final line cannot be read: '+JSON.stringify(reading));
+    assert.ok(word.etymology?reading.lastText.includes(word.etymology):reading.lastText.trim().length>0);
+    assert.ok(reading.lastBottom <= reading.contentBottom + 2 && reading.lastHeight > 0&&reading.lastLineVisible&&reading.lastHit, 'Last teaching text cannot be scrolled into reading slot: '+JSON.stringify(reading));
     if (word.long) assert.ok(reading.scrollHeight > reading.clientHeight && reading.scrollTop > 0, 'Long-content fixture did not exercise reading scroll');
     if (index === 1) {
       await audioStatusPressure(condition, index, first, true);

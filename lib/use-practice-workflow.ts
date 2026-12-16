@@ -1,4 +1,9 @@
 'use client';
+import {readConfirmedPracticeAttempts} from './cloud-sync/checkin-projection';
+import {groupInstallationId} from './practice-group-installation';
+import type {GroupChannel,OfferedGroup} from './practice-group-transfer';
+import type {PracticeBatchPlan} from './practice-batches';
+import type {PracticeTaskOrigin} from './practice-task';
 import {useLearningAccess} from './learning-access';
 import type {TrainingWrite} from './practice-training';
 import {useEffect,useRef,useState} from 'react';
@@ -6,11 +11,14 @@ import {workflowScopeKey,type WorkflowScope} from './learning-domain-repository'
 import {createPracticeWorkflow,practiceCatalogVersion,type PracticeLegacy,type PracticeProjection,type PracticeResult,type PracticeSession,type PracticeSettlementDraft,type PracticeStartOptions,type PracticeRestartOptions,type PracticeWorkflow} from './practice-workflow';
 import {createId,type Attempt,type Question} from './study-model';
 
-export type PracticeWorkflowHookOptions={owner:string|null;nativeMode:boolean;ready:boolean;timezone:string;questions:readonly Question[];compatibleQuestionCatalogs?:readonly (readonly Question[])[];attempts?:readonly Attempt[];legacy:PracticeLegacy};
+export type PracticeWorkflowHookOptions={groupChannel?:GroupChannel|null;owner:string|null;nativeMode:boolean;ready:boolean;timezone:string;questions:readonly Question[];compatibleQuestionCatalogs?:readonly (readonly Question[])[];attempts?:readonly Attempt[];legacy:PracticeLegacy};
 export type PracticeWorkflowController={
- scopeKey:string;ready:boolean;error:string;busy:boolean;session:PracticeSession|null;sessions:PracticeSession[];pendingSettlements:PracticeSession[];
+ scopeKey:string;ready:boolean;error:string;busy:boolean;session:PracticeSession|null;sessions:PracticeSession[];pendingSettlements:PracticeSession[];batchPlans:PracticeBatchPlan[];
  start:(queue:readonly Question[],options:PracticeStartOptions)=>Promise<PracticeResult>;
- resume:(id:string)=>Promise<PracticeResult>;resumeGuarded:(id:string,stillWanted:()=>boolean)=>Promise<PracticeResult>;submit:(choice:number,seconds:number,expectedCursor?:number)=>Promise<PracticeResult>;next:(expectedCursor?:number)=>Promise<PracticeResult>;
+ offerGroup?:(id:string,device:string,channel?:GroupChannel)=>Promise<PracticeResult>;
+ receiveGroup?:(entry:OfferedGroup,device:string,channel:GroupChannel)=>Promise<PracticeResult>;
+ openBatch:(origin:PracticeTaskOrigin,label:string,source:readonly Question[],index:number)=>Promise<PracticeResult>;
+ resume:(id:string)=>Promise<PracticeResult>;resumeGuarded:(id:string,stillWanted:()=>boolean)=>Promise<PracticeResult>;submit:(choice:number,seconds:number,expectedCursor?:number,permit?:()=>boolean,confidence?:'certain'|'uncertain')=>Promise<PracticeResult>;next:(expectedCursor?:number)=>Promise<PracticeResult>;
  closeView:(expectedId?:string)=>Promise<PracticeResult>;restart:(id:string,options:PracticeRestartOptions)=>Promise<PracticeResult>;leave:(id?:string)=>Promise<PracticeResult>;
  updateTraining:(write:TrainingWrite)=>Promise<PracticeResult>;
  updateSettlementDraft:(id:string,draft:PracticeSettlementDraft)=>Promise<PracticeResult>;settle:(id:string,draft?:PracticeSettlementDraft)=>Promise<PracticeResult>;refresh:()=>Promise<void>;
@@ -39,8 +47,8 @@ export function usePracticeWorkflow(options:PracticeWorkflowHookOptions):Practic
   if(!accountAccess()||!options.ready){service.current=null;setSnapshot(previous=>({key,ready:false,error:'',projection:previous.key===key?previous.projection:null}));return;}
   const stillCurrent=()=>accountAccess()&&!cancelled&&generation.current===id&&activeKey.current===key&&latest.current.ready;
   setSnapshot(previous=>({key,ready:false,error:'',projection:previous.key===key?previous.projection:null}));
-  void createPracticeWorkflow({scope,questions:options.questions,compatibleQuestionCatalogs:options.compatibleQuestionCatalogs,timezone:options.timezone,isCurrent:stillCurrent,seenQuestionIds:()=>latest.current.attempts?.map(attempt=>attempt.qid)??[],legacy:{
-   addAttempt:attempt=>{if(!stillCurrent())throw Error('scope-changed');return latest.current.legacy.addAttempt(attempt);},
+  void createPracticeWorkflow({scope,questions:options.questions,compatibleQuestionCatalogs:options.compatibleQuestionCatalogs,timezone:options.timezone,isCurrent:stillCurrent,seenQuestionIds:()=>latest.current.attempts?.map(attempt=>attempt.qid)??[],confirmedAttempts:()=>{if(!stillCurrent()||!('ownerId'in scope))throw Error('scope-changed');return readConfirmedPracticeAttempts(localStorage,scope.ownerId);},firstAttemptsFor:qid=>latest.current.attempts?.filter(a=>a.qid===qid&&a.mode==='first')??[],legacy:{
+   addAttempt:(attempt,version)=>{if(!stillCurrent())throw Error('scope-changed');return latest.current.legacy.addAttempt(attempt,version);},
    addCheckin:checkin=>{if(!stillCurrent())throw Error('scope-changed');return latest.current.legacy.addCheckin(checkin);},
    readAttempt:attemptId=>{if(!stillCurrent())throw Error('scope-changed');return latest.current.legacy.readAttempt(attemptId);},
    readCheckin:checkinId=>{if(!stillCurrent())throw Error('scope-changed');return latest.current.legacy.readCheckin(checkinId);},
@@ -92,12 +100,22 @@ export function usePracticeWorkflow(options:PracticeWorkflowHookOptions):Practic
   if(['started','restored','replayed'].includes(result.status))creations.current.delete(signature);else frozen.promise=undefined;
   return result;
  }
+ async function openBatch(origin:PracticeTaskOrigin,label:string,source:readonly Question[],index:number):Promise<PracticeResult>{
+  const signature=JSON.stringify(['batch',key,generation.current,origin,index]);
+  let intent=creations.current.get(signature);if(intent?.promise)return intent.promise;
+  if(!intent){intent={requestId:createId()};creations.current.set(signature,intent);}
+  const frozen=intent,promise=run(value=>value.openBatch(origin,label,source,index,frozen.requestId),true);frozen.promise=promise;
+  const result=await promise;if(['started','restored','replayed'].includes(result.status))creations.current.delete(signature);else frozen.promise=undefined;
+  return result;
+ }
  const renderedService=service.current;
  const noSession=():PracticeResult=>({status:'blocked',reason:'practice-session-not-visible'});
  return {
-  scopeKey:key,ready:current.ready&&options.ready,error:current.error,busy,session,sessions:current.projection?.sessions??[],pendingSettlements:current.projection?.pendingSettlements??[],
-  start,restart:(id,options)=>run(value=>value.restart(id,options),true),resume:id=>run(value=>value.resume(id),true),resumeGuarded:(id,stillWanted)=>run(value=>value.resume(id),true,stillWanted),
-  submit:(choice,seconds,cursor=session?.cursor)=>session&&cursor!==undefined?run(value=>value.submit(session.id,choice,seconds,cursor)):Promise.resolve(noSession()),
+  scopeKey:key,ready:current.ready&&options.ready,error:current.error,busy,session,sessions:current.projection?.sessions??[],pendingSettlements:current.projection?.pendingSettlements??[],batchPlans:current.projection?.batchPlans??[],
+  offerGroup:(id,device,channel)=>run(workflow=>workflow.offerGroup(id,device,channel)),
+  receiveGroup:(entry,device,channel)=>run(workflow=>workflow.receiveGroup(entry,device,channel),true),
+  start,openBatch,restart:(id,options)=>run(value=>value.restart(id,options),true),resume:id=>run(value=>value.resume(id,latest.current.groupChannel??undefined,groupInstallationId),true),resumeGuarded:(id,stillWanted)=>run(value=>value.resume(id,latest.current.groupChannel??undefined,groupInstallationId),true,stillWanted),
+  submit:(choice,seconds,cursor=session?.cursor,permit,confidence)=>session&&cursor!==undefined?run(value=>value.submit(session.id,choice,seconds,cursor,permit,confidence)):Promise.resolve(noSession()),
   next:(cursor=session?.cursor)=>session&&cursor!==undefined?run(value=>value.next(session.id,cursor)):Promise.resolve(noSession()),
   closeView:async(expectedId=session?.id)=>{if(!accountAccess()||service.current!==renderedService||activeKey.current!==key||visibleRef.current.key!==key||visibleRef.current.id!==expectedId)return {status:'blocked',reason:'scope-changed'};const id=expectedId??'';setVisible({key,id:null});return {status:'closed',sessionId:id};},
   leave:(id=session?.id)=>id?run(value=>value.leave(id)):Promise.resolve(noSession()),

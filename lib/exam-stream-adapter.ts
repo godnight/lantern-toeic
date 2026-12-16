@@ -2,6 +2,8 @@ import * as model from './exam-model';
 import {importStreaming as importRuntime, packageChunks as packageRuntime, restorePrepared as restoreRuntime, writeLegacyJson as writeRuntime} from './exam-stream/importer.mjs';
 import {IdbSpool as SpoolRuntime, createSpoolStores as createRuntime, readActiveAssetBlob as blobRuntime} from './exam-stream/idb-spool.mjs';
 import type {ExamAttempt, ExamPackage} from './exam-model';
+import {getExamAiSource} from './ai-content-provenance';
+import {exportAiMediaStage as exportMediaRuntime} from './exam-stream/ai-media.mjs';
 
 export type ExamInputFile = {size: number; stream: () => ReadableStream<Uint8Array>};
 export type StreamAsset = {id: string; mime: ExamPackage['assets'][number]['mime']; spoolId: string; bytes: number};
@@ -28,6 +30,7 @@ export const readActiveAssetBlob = blobRuntime as (db: IDBDatabase, ownerId: str
 export const packageChunks = packageRuntime as unknown as (prepared: StreamPrepared, stage: StreamStage) => AsyncGenerator<Uint8Array>;
 export const restorePrepared = restoreRuntime as unknown as (manifest: StreamManifest, stage: StreamStage, model: typeof import('./exam-model'), options?: {verify?: boolean; hashFactory?: StreamHashFactory}) => Promise<StreamPrepared>;
 export const writeLegacyJson = writeRuntime as unknown as (prepared: StreamPrepared, stage: StreamStage, writer: {write: (bytes: Uint8Array) => unknown; close?: () => unknown; abort?: (error?: unknown) => unknown}) => Promise<void>;
+export const exportAiMediaStage = exportMediaRuntime as unknown as (prepared: StreamPrepared, stage: StreamStage, source: ReturnType<typeof getExamAiSource>, options: {signal?: AbortSignal; maxAssetBytes:number; maxImageBytes:number}) => Promise<StreamStage>;
 
 export function checkImportSignal(signal?: AbortSignal): void {
   if (signal?.aborted) throw signal.reason ?? new Error('操作已取消，原题包和记录保留。');
@@ -62,7 +65,7 @@ export function examTransferError(error: unknown): unknown {
 export async function streamImport(file: ExamInputFile, stage: StreamStage, ownerId: string, options: {mode?: 'package' | 'backup'; now?: number; signal?: AbortSignal; hashFactory?: StreamHashFactory} = {}): Promise<StreamResult> {
   const read = stage.read.bind(stage);
   stage.read = async function* (id: string) {checkImportSignal(options.signal); for await (const chunk of read(id)) {checkImportSignal(options.signal); yield chunk;}};
-  try {return await (importRuntime as unknown as (file: ExamInputFile, options: unknown) => Promise<StreamResult>)(file, {stage, model, ownerId, ...options, activate: false});}
+  try {return await (importRuntime as unknown as (file: ExamInputFile, options: unknown) => Promise<StreamResult>)(file, {stage, model, ownerId, ...options, activate: false, resolveAiExamSource:getExamAiSource});}
   catch (error) {checkImportSignal(options.signal); throw examTransferError(error);}
 }
 

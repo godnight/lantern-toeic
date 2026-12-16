@@ -77,10 +77,11 @@ function textOf(value) {
   return typeof value === 'object' ? textOf(value.props?.children) : String(value);
 }
 
-function workspace(data, {failDownload = false} = {}) {
+function workspace(data, {failDownload = false, planState} = {}) {
   let slots = [], cursor = 0, effects = [], tree, sequence = 0;
   const same = (a,b) => a && b && a.length === b.length && a.every((v,i)=>Object.is(v,b[i]));
   const react = {
+    ...require('./helpers/default-context-hooks.cjs').defaultContextHooks(root), useMemo: create => create(),
     useState(initial) {const i=cursor++;if (!(i in slots)) slots[i]=typeof initial==='function'?initial():initial;
       return [slots[i], value=>{slots[i]=typeof value==='function'?value(slots[i]):value;}];},
     useRef(initial) {const i=cursor++;if (!(i in slots)) slots[i]={current:initial};return slots[i];},
@@ -171,6 +172,14 @@ function workspace(data, {failDownload = false} = {}) {
   const selection=load('lib/practice-selection.ts',{'./study-model':model},browser);
   Object.assign(imports,require(path.join(root,'tests/helpers/phase2-shell-fixture.cjs')).workflowShellFixture(react,selection));
   Object.assign(imports,require('./helpers/prepared-workspace-fixture.cjs').preparedWorkspaceImports(root));
+  if (planState) {
+    const permit=()=>planState.allowed;
+    imports['@/lib/learning-access']={useLearningAccess:()=>permit};
+    imports['@/lib/use-study']={useStudy:()=>({...api,recordsReadable:planState.readable})};
+    imports['@/lib/use-vocabulary']={useVocabulary:()=>planState.legacy};
+    imports['@/lib/use-vocabulary-workflow']={useVocabularyWorkflow:()=>planState.workflow};
+    browser.window.location.reload=()=>planState.retries.push('study');
+  }
  const app=load('app/study-workspace.tsx',imports,browser);
   function render(){cursor=0;tree=app.StudyWorkspace({owner:null,nativeMode:true});const pending=effects;effects=[];pending.forEach(run=>run());return tree;}
   function button(label){const found=nodes(tree,node=>node.type==='button'&&(textOf(node)===label||label==='我的'&&node.props['aria-label']==='打开个人信息与设置'))[0];assert.ok(found,`Missing real UI button: ${label}`);return found;}
@@ -184,6 +193,86 @@ function workspace(data, {failDownload = false} = {}) {
     async open(entry){for(const label of entry.route)await this.click(label);button(entry.label);},
   };
 }
+
+function planReadFixture() {
+  const retries=[];
+  return {allowed:true,readable:true,retries,
+    legacy:{ready:true,error:'',events:[],retry:()=>retries.push('legacy')},
+    workflow:{ready:false,refreshing:false,error:'',projection:null,activeSession:null,refresh:()=>retries.push('workflow')}};
+}
+const savedPlan={plan:{bookId:'general-base-1.2',dailyNew:100,goal:1000,weekdays:[1,2]},
+  counts:{remaining:1000},daily:{newDone:0,newRemaining:100,reviewRemaining:0}};
+test('Settings and data management: pending and refreshing plans never export an unconfirmed snapshot',async()=>{
+  const state=planReadFixture(),ui=workspace(fixture(),{planState:state});
+  await ui.click('设置');
+  assert.match(textOf(ui.render()),/学习计划读取中…/);
+  assert.doesNotMatch(textOf(ui.render()),/尚未设定/);
+  await ui.click('数据管理');
+  const exportLabel='导出计划文本';
+  function assertPending(){
+    const page=textOf(ui.render());
+    assert.match(page,/正在读取单词计划…/);assert.doesNotMatch(page,/暂无计划/);
+    const button=ui.button(exportLabel);
+    assert.equal(button.props.disabled,true);
+    button.props.onClick();
+    assert.equal(ui.downloads.length,0);
+  }
+  assertPending();
+  state.workflow.ready=true;
+  assertPending();
+  Object.assign(state.workflow,{projection:savedPlan,refreshing:true});
+  assertPending();
+  state.workflow.refreshing=false;
+  assert.match(textOf(ui.render()),/可阅读，不用于恢复/);
+  const action=ui.button(exportLabel).props.onClick;
+  await ui.click(exportLabel);
+  assert.equal(ui.downloads.length,1);
+  assert.match(await ui.downloads[0].blob.text(),/每日新词：100/);
+  state.allowed=false;
+  action();
+  assert.equal(ui.downloads.length,1);
+  ui.preserved();
+});
+test('Settings and data management: only a readable empty plan can be described as empty',async()=>{
+  const state=planReadFixture(),ui=workspace(fixture(),{planState:state});
+  await ui.click('设置');
+  Object.assign(state.workflow,{ready:true,projection:savedPlan});
+  assert.match(textOf(ui.render()),/学习计划每天 100 词/);
+  state.workflow.projection={...savedPlan,plan:null};
+  state.workflow.refreshing=true;
+  assert.match(textOf(ui.render()),/学习计划读取中…/);
+  state.workflow.refreshing=false;
+  assert.match(textOf(ui.render()),/学习计划尚未设定/);
+  await ui.click('数据管理');
+  assert.match(textOf(ui.render()),/暂无计划/);
+  assert.equal(ui.button('导出计划文本').props.disabled,true);
+  ui.preserved();
+});
+test('Settings and data management: failed reads hide stale data and retry the failed layer only',async()=>{
+  const state=planReadFixture(),ui=workspace(fixture(),{planState:state});
+  await ui.click('设置');
+  Object.assign(state.workflow,{ready:true,projection:savedPlan,error:'unreadable'});
+  state.legacy.error='unreadable';
+  state.readable=false;
+  assert.match(textOf(ui.render()),/学习计划暂时无法读取/);
+  await ui.click('数据管理');
+  for (const [scope,label] of [['study','学习记录'],['legacy','词库记录'],['workflow','单词计划']]) {
+    const page=textOf(ui.render());
+    assert.ok(page.includes(label+'暂时无法读取'));
+    assert.doesNotMatch(page,/暂无计划|每天 100 词/);
+    assert.equal(ui.button('导出计划文本').props.disabled,true);
+    ui.button('导出计划文本').props.onClick();
+    await ui.click('重新读取计划');
+    assert.deepEqual(state.retries.splice(0),[scope]);
+    if(scope==='study')state.readable=true;
+    if(scope==='legacy')state.legacy.error='';
+  }
+  state.allowed=false;
+  await ui.click('重新读取计划');
+  assert.deepEqual(state.retries,[]);
+  assert.equal(ui.downloads.length,0);
+  ui.preserved();
+});
 
 for (const entry of entries) {
   test(`F04 ${entry.name}: valid export is strict-readable, successful, and read-only`,async()=>{

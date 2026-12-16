@@ -14,7 +14,7 @@ const study=load('lib/study-model.ts'),vocab=load('lib/vocabulary-model.ts',{'./
 const sourceEntry={id:'dict-0123456789abcdef0123',word:'foobarquux',phonetics:[],forms:['foobarquuxed'],senses:[{pos:'noun',meaning:'字典首义'},{pos:'verb',meaning:'预订座位独特'}]};
 function nodes(tree,predicate){const result=[],queue=[tree];while(queue.length){const node=queue.shift();if(!node)continue;if(Array.isArray(node)){queue.push(...node);continue;}if(typeof node==='object'){if(predicate(node))result.push(node);queue.push(node.props?.children);}}return result;}
 function textOf(node){if(node==null||typeof node==='boolean')return '';if(typeof node==='string'||typeof node==='number')return String(node);return Array.isArray(node)?node.map(textOf).join(''):textOf(node.props?.children);}
-function harness({entries=[sourceEntry],native=false,loadPromise,initialEvents=[]}={}){
+function harness({entries=[sourceEntry],native=false,loadPromise,initialEvents=[],componentProps={}}={}){
  let slots=[],cursor=0,pending=[],events=initialEvents;const same=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
  const react={
   useId(){const i=cursor++;if(!(i in slots))slots[i]='qa-dictionary-'+i;return slots[i];},
@@ -31,7 +31,7 @@ function harness({entries=[sourceEntry],native=false,loadPromise,initialEvents=[
  for(const name of ['vocabulary','questions','vocabulary-expansion','dictionary-metadata'])imports['@/content/'+name+'.json']={default:JSON.parse(fs.readFileSync(path.join(root,'content',name+'.json'),'utf8'))};
  imports['./interactive-example']=load('app/learn/interactive-example.tsx',{'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'fragment'}});
  const component=load('app/learn/vocabulary-library.tsx',imports,{document:{hidden:false,addEventListener(){},removeEventListener(){}},window:{__LANTERN_HARMONY__:native,scrollTo(){},addEventListener(){},removeEventListener(){}},setInterval:()=>1,clearInterval(){}}).default;
- let tree;const render=()=>{cursor=0;tree=component({owner:null,onQuestion(){}});const batch=pending;pending=[];batch.forEach(fn=>fn());return tree;};
+ let tree;const render=()=>{cursor=0;tree=component({owner:null,onQuestion(){},...componentProps});const batch=pending;pending=[];batch.forEach(fn=>fn());return tree;};
  const click=label=>{const button=nodes(tree,node=>node.type==='button'&&textOf(node)===label)[0];assert.ok(button,'Missing button '+label);button.props.onClick();return render();};
  const search=value=>{nodes(tree,node=>node.type==='input'&&node.props['aria-label']==='搜索单词或中文释义')[0].props.onChange({target:{value}});return render();};
  return {render,click,search,get tree(){return tree;},get events(){return events;},star(){nodes(tree,node=>node.type==='button'&&node.props['aria-label']==='加入生词本：foobarquux')[0].props.onClick();return render();},unmount(){slots.forEach(slot=>slot?.cleanup?.());}};
@@ -103,4 +103,23 @@ for(const word of ['apple','abandon'])test(`legacy dictionary ${word} marks and 
  h.click('到期复习');h.search(word);await tick();h.render();
  assert.ok(nodes(h.tree,node=>node.props?.className==='word-open'&&textOf(node).startsWith(word)).length,'Old review due state remains visible');
  assert.equal(JSON.stringify(h.events),before);h.unmount();
+});
+
+
+test('due review opens the original due queue only after the saved dictionary word resolves',async()=>{
+ let resolve;const loadPromise=new Promise(done=>{resolve=done;}),initialEvents=[{id:'due-original',wordId:sourceEntry.id,type:'review',grade:'again',createdAt:'2026-01-01T00:00:00.000Z'}];let returned=0;
+ const h=harness({loadPromise,initialEvents,componentProps:{initialFilter:'due',autoStartDue:true,onBack(){returned++;}}});h.render();h.render();
+ assert.equal(nodes(h.tree,n=>n.props?.className==='word-flashcard panel').length,0,'Do not invent an empty queue before the original entry resolves');assert.equal(h.events.length,1);
+ resolve({entries:[sourceEntry]});await tick();h.render();h.render();assert.match(textOf(h.tree),/词卡自测 · 1 \/ 1/);assert.match(textOf(h.tree),/foobarquux/);assert.equal(h.events.length,1,'Opening a queue does not write a review');
+ h.click('查看释义与例句');h.click('记住了');assert.equal(h.events.length,2);assert.match(textOf(h.tree),/这一组，复习完成/);h.click('返回复习');assert.equal(returned,1);h.unmount();
+});
+test('missing due words stay visible as unresolved and never create a partial automatic queue',async()=>{
+ const missing={id:'due-missing',wordId:'missing-saved-id',type:'review',grade:'again',createdAt:'2026-01-01T00:00:00.000Z'},h=harness({entries:[],initialEvents:[missing],componentProps:{initialFilter:'due',autoStartDue:true,onBack(){}}});
+ h.render();await tick();h.render();h.render();assert.match(textOf(h.tree),/到期词条暂未能定位/);assert.equal(nodes(h.tree,n=>n.props?.className==='word-flashcard panel').length,0);assert.equal(h.events.length,1);h.unmount();
+});
+
+
+test('empty due range never creates an automatic review or learning event',()=>{
+ const h=harness({initialEvents:[],componentProps:{initialFilter:'due',autoStartDue:true,onBack(){}}});h.render();h.render();
+ assert.equal(nodes(h.tree,n=>n.props?.className==='word-flashcard panel').length,0);assert.equal(h.events.length,0);h.unmount();
 });

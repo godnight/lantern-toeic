@@ -6,6 +6,8 @@ import type {Theme} from '@/lib/study-model';
 import {UI_THEME_META} from '@/lib/ui-theme';
 import {ThemeChooser} from './ui-theme';
 import {PublicInfoLinks} from './legal-pages';
+import {AppRegistration} from './app-registration';
+import {NativeAppUpdate} from './native-app-update';
 
 type SettingsRowProps={
   icon:ComponentType<{size?:number;className?:string;'aria-hidden'?:boolean}>;
@@ -25,11 +27,11 @@ export type PersonalSettingsProps={
   onPlan:()=>void;onThemes:()=>void;onAccount:()=>void;onBackups:()=>void;
   onPreferences:()=>void;onRecordings:()=>void;onAbout:()=>void;onSync:()=>void;
   /** Disable changes while the current identity's records cannot be read. */
-  disabled?:boolean;syncDisabled?:boolean;
+  disabled?:boolean;syncDisabled?:boolean;onAssistant?:()=>void;
 };
 
 export function PersonalSettings({name,scope,theme,dailyNewLabel,accountLabel,syncLabel,
-  onPlan,onThemes,onAccount,onBackups,onPreferences,onRecordings,onAbout,onSync,
+  onPlan,onThemes,onAccount,onBackups,onPreferences,onRecordings,onAbout,onSync,onAssistant,
   disabled=false,syncDisabled=false}:PersonalSettingsProps){
   return <div className="v040-page v040-profile" data-v040-page="profile">
     <div className="v040-page-heading"><h1>设置</h1></div>
@@ -40,6 +42,7 @@ export function PersonalSettings({name,scope,theme,dailyNewLabel,accountLabel,sy
     <h2 className="v040-group-label">学习与外观</h2>
     <div className="v040-settings-group">
       <SettingsRow icon={BookOpen} label="学习计划" value={dailyNewLabel} onClick={onPlan}/>
+      {onAssistant&&<SettingsRow icon={Settings2} label="模型设置" onClick={onAssistant}/>}
       <SettingsRow icon={Palette} label="外观主题" value={UI_THEME_META[theme].name} onClick={onThemes}/>
     </div>
     <h2 className="v040-group-label">账号与数据</h2>
@@ -50,7 +53,7 @@ export function PersonalSettings({name,scope,theme,dailyNewLabel,accountLabel,sy
       <SettingsRow icon={Mic} label="录音历史" onClick={onRecordings}/>
     </div>
     <h2 className="v040-group-label">应用</h2>
-    <div className="v040-settings-group"><PublicInfoLinks/><SettingsRow icon={Info} label="关于微光" onClick={onAbout}/></div>
+    <div className="v040-settings-group"><PublicInfoLinks/><SettingsRow icon={Info} label="关于微光英语" onClick={onAbout}/></div>
   </div>;
 }
 
@@ -68,15 +71,17 @@ export type AboutSettingsProps={
 };
 export function AboutSettings({version,buildId,versionCode,nativeMode=false,onSources,onInstall}:AboutSettingsProps){
   return <div className="v040-page v040-about" data-v040-page="about">
-    <div className="v040-page-heading"><h1>关于微光</h1></div>
+    <div className="v040-page-heading"><h1>关于微光英语</h1></div>
     <section className="v040-about-card">
-      <h2>微光</h2><p>托业学习</p>
+      <h2>微光英语</h2><p>英语自主学习 · 托业备考</p>
       <dl className="v040-about-facts">
         <div><dt>应用版本</dt><dd>v{version}{nativeMode&&versionCode!==undefined?` / ${versionCode}`:''}</dd></div>
         {nativeMode&&buildId&&<div><dt>构建标识</dt><dd>{buildId}</dd></div>}
         <div><dt>使用方式</dt><dd>{nativeMode?'鸿蒙本机应用':'网页版'}</dd></div>
+        <div><dt>应用更新</dt><dd>{nativeMode?<NativeAppUpdate/>:'版本检查尚未开放'}</dd></div>
       </dl>
-      <p className="v040-about-note">TOEIC 是 ETS 注册商标，微光为独立学习工具。</p>
+      <p className="v040-about-note">TOEIC 是 ETS 注册商标，微光英语为独立学习工具。</p>
+      <AppRegistration/>
     </section>
     <div className="v040-settings-group">
       <SettingsRow icon={Info} label="内容来源与许可" onClick={onSources}/>

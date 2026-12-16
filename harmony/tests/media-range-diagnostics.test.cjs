@@ -147,6 +147,19 @@ test('only packaged hashed local MP3 paths log; query, credentials, arbitrary Ra
   }
 });
 
+test('packaged daily listening tracks complete a binary Range request before returning to ArkWeb', () => {
+  const h = fixture();
+  for (const file of ['photo-actions-us-gb-eAwhZhg1.mp3', 'office-basics-us-gb-DjVfr9ND.mp3']) {
+    const response = h.host.intercept(request([{headerKey:'Range', headerValue:'bytes=2-4'}], 'GET',
+      'https://lantern.local/assets/' + file));
+    assert.equal(response.ready, true);
+    assert.equal(response.code, 206);
+    assert.equal(response.mime, 'audio/mpeg');
+    assert.deepEqual([...new Uint8Array(response.body)], [4, 5, 6]);
+    assert.equal(h.calls.at(-1).kind, 'sync');
+  }
+});
+
 test('diagnostics stop at 64 requests plus one limit marker while all media requests still complete', () => {
   const h = fixture();
   for (let i = 0; i < 67; i++) {

@@ -1,6 +1,7 @@
 import {compiledNaturalAudioAdmission,compiledNaturalAudioRows} from './natural-audio-admission';
 import {compiledListening50PronunciationException} from './listening50-pronunciation-exception';
 import {createCooperativeTaskQueue,runCooperativeSteps,type CooperativeTaskQueue} from './cooperative-task';
+import {NaturalAudioUnavailableError} from './natural-audio-failure';
 /** Verified, immutable offline media for a private local candidate.
  * Content review, acoustic review and publication approval remain separate.
  */
@@ -223,13 +224,13 @@ export class NaturalAudioRegistry{
     check();
     let response:Response;
     try{response=stored??await (options.fetcher??((url,init)=>fetch(url,init)))(resolved.url,{cache:'no-store',credentials:'same-origin',signal:options.signal});}
-    catch{check();throw Error('自然音频加载失败，请重试；原定位保留。');}
-    const bytes=await readBounded(response,resolved.clip.bytes);check();validateMp3(bytes);
-    if(await naturalAudioSha256(bytes)!==resolved.clip.sha256)throw Error('自然音频校验失败，原音频与学习定位保留。');
+    catch{check();throw new NaturalAudioUnavailableError('自然音频加载失败，请重试；原定位保留。');}
+    let bytes:Uint8Array;try{bytes=await readBounded(response,resolved.clip.bytes);check();validateMp3(bytes);}catch(error){check();throw new NaturalAudioUnavailableError(error instanceof Error?error.message:'自然音频内容不可用。');}
+    if(await naturalAudioSha256(bytes)!==resolved.clip.sha256){check();throw new NaturalAudioUnavailableError('自然音频校验失败，原音频与学习定位保留。');}
     check();
     if(resolved.clip.encodingObservation){
-      const observed=observeNaturalAudioMp3Encoding(bytes);
-      if(await naturalAudioSha256(new TextEncoder().encode(stable(observed)))!==resolved.clip.encodingObservationSha256)throw Error('自然音频文件与编码观察不一致。');
+      try{const observed=observeNaturalAudioMp3Encoding(bytes);
+      if(await naturalAudioSha256(new TextEncoder().encode(stable(observed)))!==resolved.clip.encodingObservationSha256)throw Error('自然音频文件与编码观察不一致。');}catch(error){check();throw new NaturalAudioUnavailableError(error instanceof Error?error.message:'自然音频编码无效。');}
     }
     check();let persisted=!!stored;
     if(cache&&!stored)try{await cache.put(resolved.url,new Response(new Uint8Array(bytes),{headers:{'Content-Type':'audio/mpeg','Content-Length':String(bytes.length),'X-Lantern-Audio-Sha256':resolved.clip.sha256}}));persisted=true;}catch{cacheWarning='音频缓存空间不足，本次可播放；离线重听需重新准备。';}

@@ -47,6 +47,29 @@ function storageFixture(initial = new Map()) {
   };
 }
 
+test('word rating metadata roundtrips the original vocabulary backup; conflicting and partial links leave it intact',()=>{
+ const original=review(), commandId='vocab:command:'+crypto.randomUUID();
+ const first={commandId,rawRating:'known',intent:'new',event:original};
+ const correction={...first,event:{id:crypto.randomUUID(),type:'review-correction',grade:'again',wordId:original.wordId,
+  createdAt:stamp,reviewId:original.id,reviewHash:model.vocabularyReviewHash(original)}};
+ const {storage,raw}=storageFixture(),key=model.vocabularyKey('one');
+ model.writeVocabulary(storage,key,[original]);
+ assert.throws(()=>model.projectWordRatings(storage,key,[correction]));
+ assert.equal(raw.size,1);
+ assert.equal(model.projectWordRatings(storage,key,[correction,first]),true);
+ const before=[...raw];
+ assert.equal(model.projectWordRatings(storage,key,[first,correction]),false);
+ assert.throws(()=>model.projectWordRatings(storage,key,[{...first,intent:'reinforcement'}]));
+ assert.throws(()=>model.projectWordRatings(storage,key,[{...first,event:review()}]));
+ assert.deepEqual([...raw],before);
+ const exported=model.parseVocabularyBackup(JSON.parse(JSON.stringify(model.readVocabularyBackup(storage,key))));
+ const restored=storageFixture();
+ model.writeVocabulary(restored.storage,key,exported.events,exported.wordRatings);
+ assert.deepEqual(JSON.parse(JSON.stringify(model.readVocabularyWordRatings(restored.storage,key))),[correction,first]);
+ const state=model.vocabularyState(model.readVocabulary(restored.storage,key),original.wordId);
+ assert.equal(state.reviews,1);assert.equal(state.level,0);assert.equal(state.due,Date.parse(stamp)+600000);
+});
+
 test('vocabulary search preserves Chinese and combines normalized terms with scene filtering', () => {
   const words = [
     { id: 'schedule', word: 'Schedule', pos: 'n.', meaning: '日程安排', category: 'office', example: 'Confirm the meeting schedule.', translation: '确认会议日程。', collocation: 'meeting schedule' },

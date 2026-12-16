@@ -32,3 +32,8 @@ body[data-ui-theme] .v041-progress-overview .v041-theme-scene{aspect-ratio:2/1}
 body[data-ui-theme] .v041-progress-overview .v041-theme-scene>img{object-fit:contain}
 @media(max-width:359px){body[data-ui-theme] .v040-today .v045-today-task{grid-template-columns:24px minmax(0,1fr) auto;gap:8px!important}}
 @media(min-width:700px){body[data-ui-theme] .v040-today .v040-today-lead,body[data-ui-theme] .kimi-review-lead{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);align-items:start;gap:24px}body[data-ui-theme] .v040-today .v041-today-calm{margin:0!important}}
+
+
+body[data-ui-theme] .review-plan{display:grid;gap:10px;margin:20px 0;padding:22px;min-width:0;}
+body[data-ui-theme] .review-plan :is(h2,p){margin:0;}
+body[data-ui-theme] .review-plan button{justify-self:start;min-height:44px;}

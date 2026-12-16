@@ -43,9 +43,9 @@ function textOf(node) {
   return Array.isArray(node) ? node.map(textOf).join('') : textOf(node.props?.children);
 }
 
-function harness({attempts = [], outcomes = [true], queue, browser, lookup = false, durable} = {}) {
+function harness({attempts = [], outcomes = [true], queue, browser, lookup = false, durable, onContinue} = {}) {
   let now = Date.parse('2026-10-13T09:00:00Z'), slots = [], cursor = 0, effects = [], tree;
-  let closed = 0; const finishes = [], calls = [], saved = [], lookups = [], backs = new Map();
+  let closed = 0,activeSource=null,catalogPhase='idle'; const finishes = [], calls = [], saved = [], lookups = [], backs = new Map();
   class Clock extends Date {
     constructor(...args) {super(...(args.length ? args : [now]));}
     static now() {return now;}
@@ -58,12 +58,12 @@ function harness({attempts = [], outcomes = [true], queue, browser, lookup = fal
     useEffect(fn, deps) {const i = cursor++; if (!slots[i] || !same(slots[i].deps, deps)) {const old = slots[i]; slots[i] = {deps,setup:fn}; effects.push(() => {old?.cleanup?.(); slots[i].cleanup = fn();});}}
   };
   react.useLayoutEffect=react.useEffect;
-  const jsx = (type, props, key) => typeof type==='function'&&type.name==='PracticeFrame'?type(props):({type, props, key});
+  const jsx = (type, props, key) => typeof type==='function'&&['PracticeFrame','AiMarkedImage'].includes(type.name)?type(props):({type, props, key});
   const stubs = new Proxy({}, {get: (_, name) => String(name)});
   const imports = {
     react, 'react/jsx-runtime': {jsx, jsxs: jsx, Fragment: 'fragment'}, 'lucide-react': stubs,
     sonner: {toast: {error(){}}}, '@/lib/study-model': model,
-    '@/lib/lesson-audio': {bundledLessonAudio: () => null,bundledLessonSource:()=>null,stopLessonAudio(){},createBundledPlayback: () => null},
+    '@/lib/lesson-audio': {bundledLessonAudio: () => activeSource?'/fixture.mp3':null,bundledLessonSource:()=>activeSource,productLessonAudioState:()=>({phase:catalogPhase}),stopLessonAudio(){},createBundledPlayback: () => null},
     '@/lib/explicit-bundled-playback': {createExplicitBundledPlayback: () => { assert.fail('Unexpected media activation in Practice persistence fixture'); }},
     '@/lib/native-host': {subscribeNativeState:()=>()=>{},registerNativeBack(fn, priority) {backs.set(priority, fn); return () => backs.delete(priority);}}
   };
@@ -79,7 +79,7 @@ function harness({attempts = [], outcomes = [true], queue, browser, lookup = fal
     {id:'review-fixture-one', part:1, title:'Original picture', prompt:'Which scene is described?', options:['A fixture answer','B fixture answer','C fixture answer','D fixture answer'], correctIndex:1, explanation:'Original explanation fixture', evidence:'Evidence fixture', skill:'图片信息', difficulty:'起步', image:'/review-fixture-picture.svg', transcript:'The woman is opening a box.'},
     {id:'review-fixture-two', part:7, title:'Original reading', prompt:'When will the work start?', options:['At eight.','At nine.','At ten.','At noon.'], correctIndex:0, explanation:'Second explanation fixture', evidence:'At eight.', skill:'阅读依据', difficulty:'起步', passage:'Original long material fixture. '.repeat(30)}
   ];
-  const props = {queue: questions, attempts, durable, lookupActive:false, onLookup:lookup?term=>{lookups.push(term);props.lookupActive=true;}:undefined, onAttempt(a) {calls.push(structuredClone(a)); const ok = outcomes[Math.min(calls.length - 1, outcomes.length - 1)]; if (ok) saved.push(structuredClone(a)); return ok;}, onClose(){closed++;}, onFinish(minutes){finishes.push(minutes);}};
+  const props = {queue: questions, attempts, durable, onContinue, lookupActive:false, onLookup:lookup?term=>{lookups.push(term);props.lookupActive=true;}:undefined, onAttempt(a) {calls.push(structuredClone(a)); const ok = outcomes[Math.min(calls.length - 1, outcomes.length - 1)]; if (ok) saved.push(structuredClone(a)); return ok;}, onClose(){closed++;}, onFinish(minutes){finishes.push(minutes);}};
   const render = () => {cursor = 0; tree = Practice(props); const pending = effects; effects = []; pending.forEach(fn => fn()); return tree;};
   const one = predicate => {const matches = nodes(tree, predicate); assert.equal(matches.length, 1, 'Expected exactly one matching control'); return matches[0];};
   const button = label => one(n => n.type === 'button' && (n.props['aria-label'] === label || textOf(n) === label));
@@ -87,8 +87,108 @@ function harness({attempts = [], outcomes = [true], queue, browser, lookup = fal
   const choose = value => {const radio = one(n => n.type === 'RadioGroup'); assert.ok(!radio.props.disabled); radio.props.onValueChange(String(value)); return render();};
   const nativeBack = () => {assert.deepEqual([...backs.keys()], [10]); assert.equal(backs.get(10)(), true); return render();};
   render();
-  return {render, one, button, click, choose, nativeBack, durable(value){props.durable=value;return render();}, calls, saved, finishes, lookups, lookupActive(value){props.lookupActive=value;return render();}, nativeResult(){const handled=backs.get(10)();render();return handled;}, strictReplay(){const active=slots.filter(slot=>slot?.setup);active.forEach(slot=>{slot.cleanup?.();slot.cleanup=undefined;});active.forEach(slot=>{slot.cleanup=slot.setup();});return render();}, get tree(){return tree;}, get closed(){return closed;}, advance(ms){now += ms;}, dismissMain(){const page=nodes(tree,n=>n.props?.className==='listening-practice-header')[0];if(page){const close=nodes(page,n=>n.type==='button'&&textOf(n)==='返回')[0];close.props.onClick();}else one(n => n.type === 'Dialog' && n.props.open && nodes(n, x => x.props?.className === 'practice-dialog').length).props.onOpenChange(false); return render();}, unmount(){slots.forEach(slot => slot?.cleanup?.()); assert.equal(backs.size, 0);}};
+  return {render, one, button, click, choose, nativeBack, durable(value){props.durable=value;return render();}, scope(value){props.mediaScope=value;return render();}, source(value){activeSource=value;}, catalog(value){catalogPhase=value;}, calls, saved, finishes, lookups, lookupActive(value){props.lookupActive=value;return render();}, nativeResult(){const handled=backs.get(10)();render();return handled;}, strictReplay(){const active=slots.filter(slot=>slot?.setup);active.forEach(slot=>{slot.cleanup?.();slot.cleanup=undefined;});active.forEach(slot=>{slot.cleanup=slot.setup();});return render();}, get tree(){return tree;}, get closed(){return closed;}, advance(ms){now += ms;}, dismissMain(){const page=nodes(tree,n=>n.props?.className==='listening-practice-header')[0];if(page){const close=nodes(page,n=>n.type==='button'&&textOf(n)==='返回')[0];close.props.onClick();}else one(n => n.type === 'Dialog' && n.props.open && nodes(n, x => x.props?.className === 'practice-dialog').length).props.onOpenChange(false); return render();}, unmount(){slots.forEach(slot => slot?.cleanup?.()); assert.equal(backs.size, 0);}};
 }
+
+function bodyAvailability(h,generation,state){
+ const player=h.one(n=>typeof n.type==='function'&&n.type.name==='SpeechPlayer'&&n.props.onAvailability);
+ const p=player.props,selector={assetKey:p.audioKey,materialId:p.materialId,segmentId:p.segmentId,voiceProfileId:p.voiceProfileId,contextHash:p.contextHash};
+ const sourceId='missing:'+load('lib/domain-command.ts',{}).canonicalHash(p.text+JSON.stringify(selector));
+ p.onAvailability({sourceId,generation,state});h.render();return player.props.onAvailability;
+}
+
+test('confidence is optional, frozen with the answer, and resets on the next question',()=>{
+ const h=harness({outcomes:[false,true,true]});h.choose(1);
+ const control=()=>h.one(n=>n.type==='input'&&n.props.type==='checkbox');
+ assert.equal(control().props.checked,false);control().props.onChange({target:{checked:true}});h.render();
+ h.click('确认答案');assert.equal(h.calls[0].confidence,'uncertain');assert.equal(control().props.disabled,true);
+ h.click('重试保存答案');assert.equal(h.saved.length,1);assert.equal(h.saved[0].id,h.calls[0].id);assert.equal(h.saved[0].confidence,'uncertain');
+ h.click('下一题');assert.equal(control().props.checked,false);h.choose(0);h.click('确认答案');assert.equal(h.saved[1].confidence,'certain');assert.notEqual(h.saved[1].contentHash,h.saved[0].contentHash);h.unmount();
+});
+test('saving and reopening an unanswered durable session restores the choice and confidence without an attempt',async()=>{
+ const q={id:'draft-one',part:5,title:'Reading',prompt:'Choose',options:['A','B','C'],correctIndex:0,explanation:'reason',evidence:'evidence',skill:'read',difficulty:'basic'},training=load('lib/practice-training.ts',{}),writes=[];
+ const state={cursor:0,choice:null,submitted:false,finished:false,correct:0,busy:false,training:training.initialPracticeTraining([q],0),steps:[{choice:null,status:'unanswered'}],updateTraining:async value=>{writes.push(structuredClone(value));return {status:'updated',sessionId:'s',revision:writes.length+1};},submit:async()=>true,next:async()=>true};
+ const first=harness({queue:[q],durable:state});first.choose(1);first.one(n=>n.type==='input'&&n.props.type==='checkbox').props.onChange({target:{checked:true}});first.render();first.dismissMain();first.click('保存并返回');await new Promise(setImmediate);first.render();assert.equal(first.closed,1);assert.equal(first.calls.length,0);assert.equal(writes.length,1);assert.equal(writes[0].training.answerDraft.choice,1);assert.equal(writes[0].training.answerDraft.confidence,'uncertain');first.unmount();
+ const second=harness({queue:[q],durable:{...state,training:writes[0].training}});assert.equal(second.one(n=>n.type==='RadioGroup').props.value,'1');assert.equal(second.one(n=>n.type==='input'&&n.props.type==='checkbox').props.checked,true);assert.equal(second.calls.length,0);second.unmount();
+});
+test('same session identity in separate owner mounts displays only its own draft, while a same-owner rerender retains it',()=>{
+ const q={id:'same-owner-draft',part:5,title:'Reading',prompt:'Choose',options:['A','B','C'],correctIndex:0,explanation:'reason',evidence:'evidence',skill:'read',difficulty:'basic'},training=load('lib/practice-training.ts',{}),model=load('lib/study-model.ts',{}),hash=model.questionContentHash(q);
+ const state=choice=>{const value=training.initialPracticeTraining([q],0);value.answerDraft={qid:q.id,contentHash:hash,choice,confidence:choice===1?'uncertain':'certain'};return {cursor:0,choice:null,submitted:false,finished:false,correct:0,busy:false,training:value,steps:[{choice:null,status:'unanswered'}],submit:async()=>true,next:async()=>true};};
+ const alice=harness({queue:[q],durable:state(1)});alice.scope('alice:same-session');assert.equal(alice.one(n=>n.type==='RadioGroup').props.value,'1');alice.render();assert.equal(alice.one(n=>n.type==='input'&&n.props.type==='checkbox').props.checked,true);alice.unmount();
+ const bob=harness({queue:[q],durable:state(2)});bob.scope('bob:same-session');assert.equal(bob.one(n=>n.type==='RadioGroup').props.value,'2');assert.equal(bob.one(n=>n.type==='input'&&n.props.type==='checkbox').props.checked,false);bob.unmount();
+ const returned=harness({queue:[q],durable:state(1)});assert.equal(returned.one(n=>n.type==='RadioGroup').props.value,'1');assert.equal(returned.one(n=>n.type==='input'&&n.props.type==='checkbox').props.checked,true);returned.unmount();
+});
+test('a media failure during draft flush preserves the selection and never calls submit',async()=>{
+ const q={id:'draft-audio',part:2,title:'Listen',prompt:'Choose',audioText:'Ready?',options:['A','B','C'],correctIndex:0,explanation:'reason',evidence:'evidence',skill:'listen',difficulty:'basic'},training=load('lib/practice-training.ts',{});let release,submits=0;
+ const state={cursor:0,choice:null,submitted:false,finished:false,correct:0,busy:false,training:training.initialPracticeTraining([q],0),steps:[{choice:null,status:'unanswered'}],updateTraining:()=>new Promise(resolve=>{release=resolve;}),submit:async()=>{submits++;return true;},next:async()=>true};
+ const h=harness({queue:[q],durable:state});h.choose(1);h.click('确认答案');assert.equal(typeof release,'function');bodyAvailability(h,90,'observe');bodyAvailability(h,90,'failed');release({status:'updated',sessionId:'s',revision:1});await new Promise(setImmediate);h.render();assert.equal(submits,0);assert.equal(h.one(n=>n.type==='RadioGroup').props.value,'1');assert.equal(h.button('确认答案').props.disabled,true);h.unmount();
+});
+test('pagehide drains the local non-scoring answer draft immediately',async()=>{
+ const q={id:'draft-home',part:5,title:'Reading',prompt:'Choose',options:['A','B','C'],correctIndex:0,explanation:'reason',evidence:'evidence',skill:'read',difficulty:'basic'},training=load('lib/practice-training.ts',{}),writes=[],browser=browserHarness();
+ const state={cursor:0,choice:null,submitted:false,finished:false,correct:0,busy:false,training:training.initialPracticeTraining([q],0),steps:[{choice:null,status:'unanswered'}],updateTraining:async value=>{writes.push(structuredClone(value));return {status:'updated',sessionId:'s',revision:1};},submit:async()=>true,next:async()=>true};
+ const h=harness({queue:[q],durable:state,browser});h.choose(2);h.one(n=>n.type==='input'&&n.props.type==='checkbox').props.onChange({target:{checked:true}});h.render();browser.dispatch('pagehide');await new Promise(setImmediate);assert.equal(writes.length,1);assert.equal(writes[0].training.answerDraft.choice,2);assert.equal(writes[0].training.answerDraft.confidence,'uncertain');assert.equal(h.calls.length,0);h.unmount();
+});
+test('a prepared answer retries without depending on a failing draft write or later media error',()=>{
+ const q={id:'draft-prepared',part:2,title:'Listen',prompt:'Choose',audioText:'Ready?',options:['A','B','C'],correctIndex:0,explanation:'reason',evidence:'evidence',skill:'listen',difficulty:'basic'},training=load('lib/practice-training.ts',{});let writes=0,submitted;
+ const value=training.initialPracticeTraining([q],0);value.answerDraft={qid:q.id,contentHash:load('lib/study-model.ts',{}).questionContentHash(q),choice:1,confidence:'uncertain'};
+ const state={cursor:0,choice:1,submitted:false,finished:false,correct:0,busy:false,training:value,steps:[{choice:1,status:'pending',confidence:'uncertain'}],updateTraining:async()=>{writes++;return {status:'blocked',reason:'no-storage'};},submit:async(choice,seconds,_permit,confidence)=>{submitted={choice,confidence};return false;},next:async()=>true};
+ const h=harness({queue:[q],durable:state});bodyAvailability(h,70,'observe');bodyAvailability(h,70,'failed');assert.equal(h.button('确认答案').props.disabled,false);h.click('确认答案');assert.deepEqual(submitted,{choice:1,confidence:'uncertain'});assert.equal(writes,0);h.unmount();
+});
+
+test('failed Part 1 picture blocks new answers until the current retry loads; stale callbacks and choice remain safe',()=>{
+ const h=harness();h.choose(1);const old=h.one(n=>n.type==='img'&&n.props.className==='question-image');old.props.onError();h.render();
+ assert.equal(h.button('确认答案').props.disabled,true);assert.equal(h.one(n=>n.type==='RadioGroup').props.value,'1');assert.equal(h.calls.length,0);
+ h.click('重试加载图片');old.props.onLoad();h.render();assert.equal(h.button('确认答案').props.disabled,true);
+ h.one(n=>n.type==='img'&&n.props.className==='question-image').props.onLoad();h.render();assert.equal(h.button('确认答案').props.disabled,false);h.click('确认答案');assert.equal(h.saved.length,1);assert.equal(h.saved[0].choice,1);h.unmount();
+});
+
+test('audio failure blocks only a new attempt, retry remains blocked, and stale generations cannot clear it',()=>{
+ const q={id:'audio-two',part:2,title:'Listen',prompt:'Choose the answer',audioText:'How are you?',options:['A','B','C'],correctIndex:0,explanation:'reason',evidence:'evidence',skill:'listen',difficulty:'basic'};
+ const h=harness({queue:[q]});h.choose(0);assert.equal(h.button('确认答案').props.disabled,false);
+ bodyAvailability(h,10,'observe');bodyAvailability(h,10,'failed');assert.equal(h.button('确认答案').props.disabled,true);
+ bodyAvailability(h,11,'observe');bodyAvailability(h,11,'retrying');bodyAvailability(h,10,'ready');assert.equal(h.button('确认答案').props.disabled,true);
+ bodyAvailability(h,11,'ready');assert.equal(h.button('确认答案').props.disabled,false);h.click('确认答案');assert.equal(h.saved.length,1);h.unmount();
+});
+
+test('a newly registered audio source updates the current permit even before the parent rerenders',async()=>{
+ const q={id:'audio-registry',part:2,title:'Listen',prompt:'Choose',audioText:'Ready?',options:['A','B','C'],correctIndex:0,explanation:'reason',evidence:'evidence',skill:'listen',difficulty:'basic'};
+ let permit;const state={cursor:0,choice:null,submitted:false,finished:false,correct:0,busy:false,steps:[{choice:null,status:'unanswered'}],submit:async(_choice,_seconds,check)=>{permit=check;return false;},next:async()=>true};
+ const h=harness({queue:[q],durable:state});h.choose(0);h.click('确认答案');await new Promise(setImmediate);assert.equal(permit(),true);
+ const old=h.one(n=>typeof n.type==='function'&&n.type.name==='SpeechPlayer'&&n.props.onAvailability).props.onAvailability;
+ h.source('natural:new-revision');old({sourceId:'natural:new-revision',generation:55,state:'observe'});old({sourceId:'natural:new-revision',generation:55,state:'failed'});
+ assert.equal(permit(),false,'the transaction guard sees the newly failed resource before React renders');h.render();assert.equal(h.button('确认答案').props.disabled,true);assert.equal(h.one(n=>n.type==='RadioGroup').props.value,'0');h.unmount();
+});
+
+test('a terminal missing catalog remains blocked through source recovery until real audio confirmation',()=>{
+ const q={id:'audio-catalog',part:2,title:'Listen',prompt:'Choose',audioText:'Ready?',options:['A','B','C'],correctIndex:0,explanation:'reason',evidence:'evidence',skill:'listen',difficulty:'basic'};
+ const h=harness({queue:[q]});h.choose(0);const old=bodyAvailability(h,70,'observe');bodyAvailability(h,70,'catalog-failed');assert.equal(h.button('确认答案').props.disabled,true);bodyAvailability(h,70,'catalog-retrying');assert.equal(h.button('确认答案').props.disabled,true);
+ h.source('natural:recovered');old({sourceId:'natural:recovered',generation:71,state:'observe'});h.render();assert.equal(h.button('确认答案').props.disabled,true,'metadata recovery alone cannot clear the failure');
+ old({sourceId:'natural:recovered',generation:71,state:'retrying'});h.render();assert.equal(h.button('确认答案').props.disabled,true);old({sourceId:'natural:recovered',generation:71,state:'ready'});h.render();assert.equal(h.button('确认答案').props.disabled,false);assert.equal(h.one(n=>n.type==='RadioGroup').props.value,'0');h.unmount();
+});
+test('the transaction permit sees terminal missing audio before a component effect or rerender',async()=>{
+ const q={id:'audio-terminal',part:2,title:'Listen',prompt:'Choose',audioText:'Ready?',options:['A','B','C'],correctIndex:0,explanation:'reason',evidence:'evidence',skill:'listen',difficulty:'basic'};
+ let permit;const state={cursor:0,choice:null,submitted:false,finished:false,correct:0,busy:false,steps:[{choice:null,status:'unanswered'}],submit:async(_choice,_seconds,check)=>{permit=check;return false;},next:async()=>true};
+ const h=harness({queue:[q],durable:state});h.choose(0);h.click('确认答案');await new Promise(setImmediate);h.catalog('loading');assert.equal(permit(),true);h.catalog('error');assert.equal(permit(),false);h.render();assert.equal(h.button('确认答案').props.disabled,true);h.source('ready:source');assert.equal(permit(),true,'an unrelated catalog error cannot block a playable current clip');h.unmount();
+});
+
+test('old account media callbacks cannot affect the new scope and prepared answers remain retryable',()=>{
+ const q={id:'audio-pending',part:2,title:'Listen',prompt:'Choose',audioText:'Ready?',options:['A','B','C'],correctIndex:0,explanation:'reason',evidence:'evidence',skill:'listen',difficulty:'basic'};
+ let submits=0;const state={cursor:0,choice:0,submitted:false,finished:false,correct:0,busy:false,steps:[{choice:0,status:'pending'}],submit:async()=>{submits++;return false;},next:async()=>true};
+ const h=harness({queue:[q],durable:state});const old=bodyAvailability(h,20,'observe');bodyAvailability(h,20,'failed');assert.equal(h.button('确认答案').props.disabled,false);
+ h.click('确认答案');assert.equal(submits,1);h.scope('other-owner');const player=h.one(n=>typeof n.type==='function'&&n.type.name==='SpeechPlayer'&&n.props.onAvailability),p=player.props,selector={assetKey:p.audioKey,materialId:p.materialId,segmentId:p.segmentId,voiceProfileId:p.voiceProfileId,contextHash:p.contextHash};old({sourceId:'missing:'+load('lib/domain-command.ts',{}).canonicalHash(p.text+JSON.stringify(selector)),generation:20,state:'failed'});h.render();assert.equal(h.button('确认答案').props.disabled,false);h.unmount();
+});
+
+test('a failed shared Part 3 body remains blocked when moving to the next question',async()=>{
+ const canonical=load('lib/domain-command.ts',{}),training=load('lib/practice-training.ts',{'./domain-command':canonical});
+ const queue=lookupQuestions().map(q=>({...q,groupId:'shared-media',part:3,image:undefined,audioText:'The shared announcement.',transcript:'The shared announcement.'}));
+ const initial=training.initialPracticeTraining(queue,1);initial.viewIndex=0;
+ const state={revision:1,training:initial,steps:[{choice:1,status:'applied'},{choice:null,status:'unanswered'}],cursor:1,choice:null,submitted:false,finished:false,correct:1,busy:false,submit:async()=>true,next:async()=>true,updateTraining:async()=>({status:'updated',sessionId:'s',revision:2})};
+ const h=harness({queue,durable:state});const old=bodyAvailability(h,30,'observe');bodyAvailability(h,30,'failed');h.click('查看下一题');await new Promise(resolve=>setImmediate(resolve));h.render();h.choose(0);
+ bodyAvailability(h,31,'observe');assert.equal(h.button('确认答案').props.disabled,true);
+ const player=h.one(n=>typeof n.type==='function'&&n.type.name==='SpeechPlayer'&&n.props.onAvailability),p=player.props,selector={assetKey:p.audioKey,materialId:p.materialId,segmentId:p.segmentId,voiceProfileId:p.voiceProfileId,contextHash:p.contextHash};
+ old({sourceId:'missing:'+canonical.canonicalHash(p.text+JSON.stringify(selector)),generation:30,state:'ready'});h.render();assert.equal(h.button('确认答案').props.disabled,true);
+ bodyAvailability(h,31,'ready');assert.equal(h.button('确认答案').props.disabled,false);h.unmount();
+});
 
 test('failed save retains the same answer and attempt identity; retry gates feedback and next question', () => {
   const h = harness({outcomes:[false,false,true]}); h.advance(12000); h.choose(1); h.click('确认答案');
@@ -396,4 +496,15 @@ test('read failure pauses both debounce and blur writes; recovery saves the reta
  const canonical=load('lib/domain-command.ts',{}),training=load('lib/practice-training.ts',{'./domain-command':canonical}),queue=lookupQuestions(),initial=training.initialPracticeTraining(queue,0),writes=[];
  const state={revision:1,training:initial,steps:[{choice:1,status:'applied'},{choice:null,status:'unanswered'}],cursor:0,choice:1,submitted:true,finished:false,correct:1,busy:false,submit:async()=>true,next:async()=>true,updateTraining:async value=>{writes.push(value);return {status:'updated',sessionId:'s',revision:2};}};
  const h=harness({queue,durable:state});h.one(n=>n.type==='textarea').props.onChange({target:{value:'still here'}});h.render();h.durable({...state,readError:'read-failed'});await new Promise(resolve=>setTimeout(resolve,550));h.one(n=>n.type==='textarea').props.onBlur();await new Promise(resolve=>setImmediate(resolve));assert.equal(writes.length,0);assert.equal(h.one(n=>n.type==='textarea').props.value,'still here');h.durable(state);await new Promise(resolve=>setTimeout(resolve,550));h.render();assert.equal(writes.length,1);assert.equal(writes[0].training.materials[0].dictationDraft,'still here');h.unmount();
+});
+
+
+test('completed long group presents next actions before one collapsed material list', () => {
+  const queue=Array.from({length:200},(_,i)=>({id:'long-'+i,part:7,title:'Material '+i,prompt:'Choose.',options:['A','B','C','D'],correctIndex:0,explanation:'Reason',evidence:'Evidence',skill:'Reading',difficulty:'Basic',...(i<136?{groupId:'material-'+Math.floor(i/2)}:{})}));
+  const durable={cursor:200,choice:null,submitted:false,finished:true,correct:180,busy:false,steps:queue.map(()=>({choice:0,status:'applied'})),submit:async()=>true,next:async()=>true};
+  const h=harness({queue,durable,onContinue(){}}),complete=h.one(n=>n.props?.className==='session-complete');
+  const ordered=nodes(complete,()=>true),actions=ordered.findIndex(n=>n.props?.className==='practice-complete-actions'),materials=ordered.findIndex(n=>n.type==='details'&&n.props?.className==='practice-complete-materials');
+  assert.ok(actions>=0&&materials>actions,'Main actions must precede the optional material list');
+  const detail=ordered[materials];assert.notEqual(detail.props.open,true,'Material list is initially collapsed');assert.equal(nodes(detail,n=>n.type==='button'&&textOf(n).startsWith('返回材料深练')).length,132,'Every material remains available exactly once');
+  assert.equal(nodes(complete,n=>n.type==='button'&&textOf(n)==='继续一组').length,1);assert.equal(nodes(complete,n=>n.type==='button'&&textOf(n)==='先休息一下').length,1);assert.equal(h.finishes.length,0);assert.equal(h.calls.length,0);h.unmount();
 });

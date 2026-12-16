@@ -1,0 +1,18 @@
+{
+  "version": "personal-only-v2.2-frozen-20261126",
+  "scope": "Only personal total target and fixed exam date are required. Baseline, sampling and availability are optional. Stages are automatic. No external requirements.",
+  "scenarios": [
+    {"id":"low-to-300","baseline":[100,100],"target":300,"days":84,"trial":[210,300]},
+    {"id":"near-to-600","baseline":[310,270],"target":600,"days":84,"trial":[150,210]},
+    {"id":"far-to-600","baseline":[225,175],"target":600,"days":84,"trial":[300,420]},
+    {"id":"unknown-to-600","baseline":null,"target":600,"days":84,"trial":[150,210],"must":"pending-baseline; no invented score; start permitted with approved whole units"},
+    {"id":"same-start-650","baseline":[310,270],"target":650,"days":84,"trial":[210,300]},
+    {"id":"listening-weak","baseline":[200,350],"target":600,"days":84,"priority":"listening"},
+    {"id":"reading-weak","baseline":[350,200],"target":600,"days":84,"priority":"reading"},
+    {"id":"compressed-date","baseline":[200,350],"target":600,"days":14,"must":"fixed-deadline-tight; preserve requested date and total target"},
+    {"id":"time-shortfall","baseline":[225,175],"target":600,"days":84,"weeklyAvailable":150,"deficit":150,"extra30MinuteSessions":5},
+    {"id":"two-independent-checks-flat","must":"two different unseen comparable timed calibrated forms, >=7 days apart, below target, no total increase => review-inconclusive; strategy review and optional extra time, never definite stagnation/difficulty or attainment probability"},
+    {"id":"measurement-boundary","must":"small changes stay uncertain; no ETS 25/35 transplanted to practice or totals; no checkin-based attainment; no same-form/retake/assisted inference"},
+    {"id":"first-week-protection","must":"integer envelope; whole units; no duplicate new-question preview; preserve due cards, active sessions, answers and completed records"}
+  ]
+}

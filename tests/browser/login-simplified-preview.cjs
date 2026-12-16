@@ -54,7 +54,7 @@ createRoot(document.getElementById('root')).render(React.createElement(AccountPa
     await page.getByRole('button',{name:'帮助',exact:true}).click();
     const dialog=page.getByRole('dialog',{name:'帮助'}),details=dialog.locator('details');
     assert.equal(await details.getAttribute('open'),null);
-    await dialog.getByText('学习记录保存在本机。',{exact:true}).waitFor();
+    assert.equal(await dialog.getByText('学习记录保存在本机。',{exact:true}).count(),0);
     await dialog.getByRole('link',{name:'问题反馈'}).waitFor();
     await dialog.getByText('账号规则',{exact:true}).click();assert.notEqual(await details.getAttribute('open'),null);
     await dialog.getByRole('button',{name:'关闭'}).click();

@@ -13,5 +13,15 @@
 .mock-shell .mock-workspace{min-width:0;}
 .mock-shell .mock-paper-content,.mock-shell .mock-question,.mock-shell .mock-answer-card{min-width:0;}
 .mock-shell .mock-choices label{min-height:48px;border-radius:14px;}
+.mock-return-review{grid-column:1/-1;justify-self:start;min-height:44px;}
+.mock-review-part{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:16px 0;color:var(--mock-text);}
+.mock-review-part select{flex:1 1 160px;min-height:44px;min-width:0;max-width:100%;padding:8px;border:1px solid var(--mock-control);border-radius:10px;background:var(--mock-surface);color:var(--mock-text);}
+.mock-review-filters{display:flex;flex-wrap:wrap;gap:8px;}
+.mock-review-filters button{min-height:44px;padding:8px 14px;border:1px solid var(--mock-control);border-radius:10px;background:var(--mock-surface);color:var(--mock-text);}
+.mock-review-filters button[aria-pressed=true]{background:var(--mock-selection);color:var(--mock-accent);border-color:var(--mock-accent);}
+.mock-review-navigator .mock-grid button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:6px 2px;line-height:1.25;}
+.mock-review-navigator .mock-grid button small{font-size:.75rem;white-space:normal;overflow-wrap:anywhere;}
+.mock-review-part-link{min-height:44px;text-align:left;}
+.mock-original-answer{color:var(--mock-muted);}
 @media(max-width:699px){.mock-shell .mock-heading{flex-wrap:wrap;}.mock-shell .mock-heading>div{flex:1 1 100%;}.mock-shell .mock-heading .mock-exit{order:-1;}.mock-shell .mock-catalog-toolbar{flex-wrap:wrap;gap:12px;}.mock-shell .mock-actions>.button{min-height:48px;}}
 @media(max-width:359px){.mock-shell{padding-left:16px;padding-right:16px;}.mock-shell .mock-exam .panel{padding:16px;}}

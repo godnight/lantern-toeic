@@ -2,13 +2,16 @@
 import {useLearningAccess} from './learning-access';
 import {useState,useEffect,useRef,useCallback} from 'react';
 import {toast} from 'sonner';
-import {createId,EMPTY_DATA,migrateStudyData,mergeData,mergeMutableRecords,validQuestionMark,validResourceTask,validStudyDate,compareMutableRecords,uniqueById,type StudyData,type Profile,type Theme,type Attempt,type Checkin,type Recording,type QuestionMark,type ResourceTask} from './study-model';
-import {restoreStudyBackup} from './study-backup';
+import {createId,EMPTY_DATA,mergeData,mergeMutableRecords,validQuestionMark,validResourceTask,validStudyDate,validAttemptConfidence,compareMutableRecords,uniqueById,type StudyData,type Profile,type Theme,type Attempt,type Checkin,type Recording,type QuestionMark,type ResourceTask} from './study-model';
+import {restoreStudyBackup,StudyBackupConflictError} from './study-backup';
 import {fetchStudySyncPages,applyStudySyncPage,studySyncStateFromSnapshot,StudySyncError,StudySyncSchemaError,type StudySyncState,type StudySyncPage} from './study-sync';
 import {RemoteRecordingCache,createSameOriginRecordingLoader} from './remote-recording-cache';
 import {createIndexedDbRecordingStore} from './indexeddb-recording-store';
-import {readStudyCheckpoints,readStableStudyJournal,replayStudyOperations,compactStudyJournal} from './study-journal';
-type Op={id:string;owner:string|null;type:'profile'|'theme'|'attempt'|'checkin'|'questionMark'|'resourceTask';data:Profile|{theme:Theme}|Attempt|Checkin|QuestionMark|ResourceTask};
+import {checkRecordingFile,MissingRecordingAudioError,restoreMissingAudio} from './recording-file-restore';
+import {compactStudyJournal} from './study-journal';
+import {readLocalStudyOperations} from './study-local-snapshot';
+import {readStudySnapshot} from './cloud-sync/checkin-projection';
+type Op={id:string;owner:string|null;type:'profile'|'theme'|'attempt'|'checkin'|'questionMark'|'resourceTask';data:Profile|{theme:Theme}|Attempt|Checkin|QuestionMark|ResourceTask;firstAttemptId?:string;catalogVersion?:string};
 function openAudioDB():Promise<IDBDatabase>{return new Promise((resolve,reject)=>{const r=indexedDB.open('lantern-audio',1);r.onupgradeneeded=()=>r.result.createObjectStore('audio');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
 export async function putAudio(key:string,blob:Blob){
  const db=await openAudioDB();
@@ -29,15 +32,15 @@ export async function putAudio(key:string,blob:Blob){
 export async function getAudio(key:string):Promise<Blob|undefined>{const db=await openAudioDB();return new Promise((resolve,reject)=>{const tx=db.transaction('audio');const r=tx.objectStore('audio').get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);tx.oncomplete=()=>db.close();});}
 // Each operation has its own storage key. Concurrent tabs cannot overwrite another
 // operation, even if their summary snapshots race. Acknowledgements are separate.
-function journal(key:string):Op[]{const result:Op[]=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k?.startsWith(key+':op:')){try{result.push(JSON.parse(localStorage.getItem(k)||''));}catch{}}}return result;}
+function journal(key:string):Op[]{return readLocalStudyOperations(localStorage,key);}
 // Fixed legacy events have a single canonical payload, independent of property
 // insertion order. Read bridges return the complete record, never just an ID.
 function immutablePayload(type:'attempt'|'checkin',value:unknown):string{
  if(!value||typeof value!=='object')throw Error('学习事件格式无效');
  if(type==='attempt'){
   const a=value as Attempt;
-  if(typeof a.id!=='string'||!a.id||typeof a.qid!=='string'||!a.qid||!Number.isInteger(a.choice)||a.choice<0||a.choice>3||typeof a.correct!=='boolean'||typeof a.createdAt!=='string'||!Number.isFinite(Date.parse(a.createdAt))||!Number.isInteger(a.seconds)||a.seconds<0||a.seconds>7200||!['first','review'].includes(a.mode))throw Error('答题事件格式无效');
-  return JSON.stringify({id:a.id,qid:a.qid,choice:a.choice,correct:a.correct,createdAt:a.createdAt,seconds:a.seconds,mode:a.mode});
+  if(typeof a.id!=='string'||!a.id||typeof a.qid!=='string'||!a.qid||!Number.isInteger(a.choice)||a.choice<0||a.choice>3||typeof a.correct!=='boolean'||typeof a.createdAt!=='string'||!Number.isFinite(Date.parse(a.createdAt))||!Number.isInteger(a.seconds)||a.seconds<0||a.seconds>7200||!['first','review'].includes(a.mode)||!validAttemptConfidence(a))throw Error('答题事件格式无效');
+  return JSON.stringify({id:a.id,qid:a.qid,choice:a.choice,correct:a.correct,createdAt:a.createdAt,seconds:a.seconds,mode:a.mode,...(a.confidence===undefined?{}:{confidence:a.confidence,contentHash:a.contentHash})});
  }
  const c=value as Checkin;
  if(typeof c.id!=='string'||!c.id||typeof c.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(c.date)||!Number.isInteger(c.minutes)||c.minutes<1||c.minutes>240||!['轻','刚好','重'].includes(c.load)||typeof c.note!=='string'||c.note.length>1000||typeof c.createdAt!=='string'||!Number.isFinite(Date.parse(c.createdAt)))throw Error('打卡事件格式无效');
@@ -62,35 +65,15 @@ function readImmutableRecord(key:string,owner:string|null,type:'attempt'|'checki
    // Only acknowledged cloud attempts may differ in server-assigned correct/mode.
    // Pending/local events still require the complete immutable local payload.
    const acknowledgedProjection=type==='attempt'&&owner!==null&&localStorage.getItem(key+':ack:'+op.id)==='1';
-   const submitted=(bytes:string)=>{const a=JSON.parse(bytes) as Attempt;return JSON.stringify({id:a.id,qid:a.qid,choice:a.choice,createdAt:a.createdAt,seconds:a.seconds});};
+   const submitted=(bytes:string)=>{const a=JSON.parse(bytes) as Attempt;return JSON.stringify({id:a.id,qid:a.qid,choice:a.choice,createdAt:a.createdAt,seconds:a.seconds,...(a.confidence===undefined?{}:{confidence:a.confidence,contentHash:a.contentHash})});};
    if(payload===undefined||(acknowledgedProjection?submitted(payload)!==submitted(next):payload!==next))throw Error('同一学习事件标识存在不同内容，已停止确认');
   }
   if(localStorage.getItem(key+':checkpoint-epoch')===epoch)return payload===undefined?undefined:JSON.parse(payload);
  }
  throw Error('学习数据正在整理，请稍后重试，原始记录保留');
 }
-function readPrimarySnapshot(key:string,primaryBytes?:string|null):StudyData{
- // Missing storage is a new learner. Invalid bytes/envelopes are never an empty
- // learner: leave the original key untouched and let the hook block all writes.
- const requiredBytes=localStorage.getItem(key+':required-schema');
- if(requiredBytes!==null)migrateStudyData(JSON.parse(requiredBytes));
- const bytes=primaryBytes===undefined?localStorage.getItem(key):primaryBytes;let raw:unknown;
- if(bytes!==null){
-  const snapshot=JSON.parse(bytes);
-  if(!snapshot||typeof snapshot!=='object'||Array.isArray(snapshot)||!snapshot.data||typeof snapshot.data!=='object'||Array.isArray(snapshot.data))throw Error('学习记录快照损坏，原始记录已保留');
-  raw=snapshot.data;
- }
- return migrateStudyData(raw);
-}
 function readSnapshot(key:string,owner:string|null,primaryBytes?:string|null):StudyData{
- return readStableStudyJournal(localStorage,key,()=>{
-  const parse=(name:string)=>{try{return JSON.parse(localStorage.getItem(name)||'null');}catch{return null;}};
-  let d=readStudyCheckpoints(localStorage,key,owner,readPrimarySnapshot(key,primaryBytes));
-  d=replayStudyOperations(d,journal(key),owner);
-  const profile=parse(key+':profile');if(profile&&typeof profile.name==='string')d.profile={...d.profile,...profile};
-  for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k?.startsWith(key+':recording:')){const rec=parse(k);if(rec&&typeof rec.id==='string')d.recordings=uniqueById([...d.recordings,rec]);}}
-  return d;
- });
+ return readStudySnapshot(localStorage,key,owner,primaryBytes);
 }
 export type SyncIssue={id:string;kind:'op'|'recording'|'session';status:'waiting'|'blocked'|'auth'|'missing';attempts:number;nextRetryAt:number;reason:string};
 function syncIssues(key:string):SyncIssue[]{const result:SyncIssue[]=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k?.startsWith(key+':sync:')){try{const item=JSON.parse(localStorage.getItem(k)||'');const complete=item.kind==='op'?localStorage.getItem(key+':ack:'+item.id):item.kind==='recording'?JSON.parse(localStorage.getItem(key+':recording:'+item.id)||'null')?.uploaded:false;if(!complete)result.push(item);}catch{}}}return result;}
@@ -176,7 +159,12 @@ export function useStudy(owner:string|null,remoteEnabled=true){
      // Wait for its acknowledgement instead of turning a temporary upload failure
      // into a permanently rejected dependent task.
      if(op.type==='resourceTask'&&pending().some(parent=>parent.type==='checkin'&&(parent.data as Checkin).id===(op.data as ResourceTask).checkinId)){waitingForCheckin.push(op);continue;}
-     if(!valid())return;if(!eligible('op',op.id))continue;if(budget--<=0){dirty.current=true;break;}
+     if(!valid())return;if(!eligible('op',op.id))continue;
+     if(op.type==='attempt'&&op.catalogVersion!==undefined){failure('op',op.id,422,'旧版同步服务无法核对原题版，本机记录已保留');continue;}
+     // The currently deployed wire protocol has no confidence capability. Do not
+     // send and accept a success that silently strips this immutable field.
+     if(op.type==='attempt'&&(op.data as Attempt).confidence!==undefined){failure('op',op.id,422,'此答题的把握记录暂不支持云端同步；本机记录已保留');continue;}
+     if(budget--<=0){dirty.current=true;break;}
      const outgoing=op.type==='profile'?{...op,data:readSnapshot(key,owner).profile}:op.type==='theme'?{...op,data:{theme:readSnapshot(key,owner).profile.theme}}:op;
      let r:Response;try{r=(await request('/api/study',{method:'POST',headers:{'Content-Type':'application/json','X-Lantern-Owner':owner},body:JSON.stringify(outgoing)})).response;}catch{if(!valid())return;failure('op',op.id,0);continue;}
      if(!valid())return;readSnapshot(key,owner);if(!r.ok){
@@ -283,11 +271,13 @@ export function useStudy(owner:string|null,remoteEnabled=true){
   const load=()=>{if(!accountAccess()||remoteReadOnly.current)return false;try{const saved=readSnapshot(key,owner);readOnly.current=false;current.current=saved;setData(saved);setIssues(syncIssues(key));return true;}catch{blockReads();return false;}};
   const loaded=load();setReady(true);if(loaded)void syncNow();
   const online=()=>void syncNow();const changed=(e:StorageEvent)=>{if(e.newValue===null&&(e.key?.startsWith(key+':op:')||e.key?.startsWith(key+':ack:')||e.key?.startsWith(key+':checkpoint:')||e.key?.startsWith(key+':sync:op:')))return;if(e.key?.startsWith(key)){const wasBlocked=readOnly.current;if(!load())return;if(wasBlocked||e.key.startsWith(key+':op:')||e.key.startsWith(key+':recording:'))void syncNow();}};
+  const projected=(event:Event)=>{if((event as CustomEvent<string>).detail===key)load();};
+  window.addEventListener('lantern-checkins-projected',projected);
   window.addEventListener('online',online);window.addEventListener('focus',online);window.addEventListener('storage',changed);
-  return()=>{generation.current++;remoteAudioCache.current?.setOwner(null);dirty.current=false;if(retryTimer.current)clearTimeout(retryTimer.current);retryTimer.current=null;window.removeEventListener('online',online);window.removeEventListener('focus',online);window.removeEventListener('storage',changed);};
+  return()=>{generation.current++;remoteAudioCache.current?.setOwner(null);dirty.current=false;if(retryTimer.current)clearTimeout(retryTimer.current);retryTimer.current=null;window.removeEventListener('online',online);window.removeEventListener('focus',online);window.removeEventListener('storage',changed);window.removeEventListener('lantern-checkins-projected',projected);};
  },[key,syncNow,persist,blockReads]);
  const retryIssue=(issue:SyncIssue)=>{if(!accountAccess()||activeKey.current!==key)return;if(readOnly.current){void syncNow();return;}if(!editableSnapshot())return;try{localStorage.removeItem(key+':sync:'+issue.kind+':'+issue.id);setIssues(syncIssues(key));void syncNow();}catch{toast.error('本机存储不可用，请保留记录后重试');}};
- const enqueue=(type:Op['type'],value:Op['data'],d:StudyData):boolean=>{if(!accountAccess()||activeKey.current!==key||readOnly.current||!editableSnapshot())return false;const op:Op={id:createId(),owner,type,data:value};try{localStorage.setItem(key+':op:'+op.id,JSON.stringify(op));if(type==='profile'||type==='theme')localStorage.setItem(key+':profile',JSON.stringify(d.profile));}catch{setSync('blocked');toast.error('本机存储不可用，保存未完成；请保留记录后重试');return false;}if(!persist(d))return false;setSync('pending');void syncNow();return true;};
+ const enqueue=(type:Op['type'],value:Op['data'],d:StudyData,firstAttemptId?:string,catalogVersion?:string):boolean=>{if(!accountAccess()||activeKey.current!==key||readOnly.current||!editableSnapshot())return false;const op:Op={id:createId(),owner,type,data:value,...(firstAttemptId?{firstAttemptId}:{}),...(catalogVersion?{catalogVersion}:{})};try{localStorage.setItem(key+':op:'+op.id,JSON.stringify(op));if(type==='profile'||type==='theme')localStorage.setItem(key+':profile',JSON.stringify(d.profile));}catch{setSync('blocked');toast.error('本机存储不可用，保存未完成；请保留记录后重试');return false;}if(!persist(d))return false;try{if(typeof CustomEvent!=='undefined'&&typeof window.dispatchEvent==='function')window.dispatchEvent(new CustomEvent('lantern-study-changed',{detail:key}));}catch{/* A wake hint is not a durability acknowledgement. */}setSync('pending');void syncNow();return true;};
  const saveProfile=(p:Profile)=>{if(p.examDate!==''&&!validStudyDate(p.examDate)){toast.error('考试日期无效，偏好未保存；原记录未修改。');return false;}return enqueue('profile',p,{...current.current,profile:p});};
  const saveTheme=(theme:Theme)=>{
   if(!accountAccess()||activeKey.current!==key||readOnly.current)return false;
@@ -305,14 +295,23 @@ export function useStudy(owner:string|null,remoteEnabled=true){
   if(readOnly.current){readSnapshot(key,owner);throw Error('当前学习记录不可读取，请先重新读取');}
   try{return readImmutableRecord(key,owner,'checkin',id);}catch(error){blockReads();throw error;}
  };
- const addAttempt=(a:Attempt):boolean=>{
+ const addAttempt=(a:Attempt,catalogVersion?:string):boolean=>{
+  if(catalogVersion!==undefined&&!/^practice-v1:[0-9a-f]{64}$/.test(catalogVersion))return false;
   if(!accountAccess()||activeKey.current!==key||readOnly.current)return false;
   let payload:string;try{payload=immutablePayload('attempt',a);}catch{toast.error('答题事件格式无效，未保存');return false;}
   try{
    const prior=readAttempt(a.id);
    if(prior){if(immutablePayload('attempt',prior)===payload)return true;toast.error('答题事件标识已用于不同内容，请保留记录后重试');return false;}
    const latest=editableSnapshot();if(!latest)return false;
-   return enqueue('attempt',JSON.parse(payload),{...latest,attempts:[...latest.attempts,JSON.parse(payload)]});
+   // Preserve an explicit first-attempt anchor in the same durable write as
+   // the operation. Missing or ambiguous historical facts leave it absent;
+   // cloud sync must then retain the record instead of guessing an order.
+   const sameQuestion=latest.attempts.filter(item=>item.qid===a.qid);
+   const first=sameQuestion.filter(item=>item.mode==='first');
+   const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+   const anchor=a.mode==='first'&&sameQuestion.length===0?a.id:a.mode==='review'&&first.length===1?first[0].id:undefined;
+   const fact=JSON.parse(payload) as Attempt;
+   return enqueue('attempt',fact,{...latest,attempts:[...latest.attempts,fact]},catalogVersion&&anchor&&uuid.test(anchor)?anchor:undefined,catalogVersion);
   }catch{return false;}
  };
  const addCheckin=(c:Checkin):boolean=>{
@@ -342,23 +341,36 @@ export function useStudy(owner:string|null,remoteEnabled=true){
   if(!validResourceTask(task))return false;
   return enqueue('resourceTask',task,{...latest,resourceTasks:mergeMutableRecords([...latest.resourceTasks,task])});
  };
- const restoreBackup=(value:unknown,restoreProfile=false):boolean=>{
+ const restoreBackup=(value:unknown,restoreProfile=false,onError?:(message:string)=>void):boolean=>{
   if(!accountAccess()||activeKey.current!==key||readOnly.current)return false;
   const before=editableSnapshot();if(!before)return false;
   try{
    const restored=restoreStudyBackup(before,value,restoreProfile);
    const pendingRestore:Array<[Op['type'],Op['data']]>=[];
-   for(const item of restored.attempts)if(!before.attempts.some(old=>old.id===item.id))pendingRestore.push(['attempt',item]);
-   for(const item of restored.checkins)if(!before.checkins.some(old=>old.id===item.id))pendingRestore.push(['checkin',item]);
-   for(const item of restored.questionMarks){const old=before.questionMarks.find(old=>old.qid===item.qid);if(!old||compareMutableRecords(item,old)>0)pendingRestore.push(['questionMark',item]);}
-   for(const item of restored.resourceTasks){const old=before.resourceTasks.find(old=>old.id===item.id);if(!old||compareMutableRecords(item,old)>0)pendingRestore.push(['resourceTask',item]);}
-   if(restoreProfile)pendingRestore.push(['profile',restored.profile]);
+   const attempts=new Set(before.attempts.map(a=>a.id)),checkins=new Set(before.checkins.map(c=>c.id));
+   const marks=new Map(before.questionMarks.map(mark=>[mark.qid,mark])),tasks=new Map(before.resourceTasks.map(task=>[task.id,task]));
+   for(const item of restored.attempts)if(!attempts.has(item.id))pendingRestore.push(['attempt',item]);
+   for(const item of restored.checkins)if(!checkins.has(item.id))pendingRestore.push(['checkin',item]);
+   for(const item of restored.questionMarks){const old=marks.get(item.qid);if(!old||compareMutableRecords(item,old)>0)pendingRestore.push(['questionMark',item]);}
+   for(const item of restored.resourceTasks){const old=tasks.get(item.id);if(!old||compareMutableRecords(item,old)>0)pendingRestore.push(['resourceTask',item]);}
+   const profileChanged=restoreProfile&&Object.entries(restored.profile).some(([field,v])=>before.profile[field as keyof Profile]!==v);
+   if(profileChanged)pendingRestore.push(['profile',restored.profile]);
+   const existingRecordings=new Set(before.recordings.map(r=>r.id));
+   const newRecordings=restored.recordings.filter(r=>!existingRecordings.has(r.id));
+   if(!accountAccess()||activeKey.current!==key||readOnly.current)return false;
+   if(!pendingRestore.length&&!newRecordings.length){
+    current.current=before;setData(before);return true;
+   }
    // Journal each record before replacing the summary; partial restores can retry.
    for(const [type,item] of pendingRestore){const op:Op={id:createId(),owner,type,data:item};localStorage.setItem(key+':op:'+op.id,JSON.stringify(op));}
-   for(const item of restored.recordings)if(!before.recordings.some(old=>old.id===item.id))localStorage.setItem(key+':recording:'+item.id,JSON.stringify(item));
-   if(restoreProfile)localStorage.setItem(key+':profile',JSON.stringify(restored.profile));
+   for(const item of newRecordings)localStorage.setItem(key+':recording:'+item.id,JSON.stringify(item));
+   if(profileChanged)localStorage.setItem(key+':profile',JSON.stringify(restored.profile));
    if(!persist(restored,{checkpoint:null,continuation:null}))return false;setSync('pending');void syncNow();return true;
-  }catch{toast.error('恢复未完成，请保留备份后重试；已保存记录不会丢失');return false;}
+  }catch(error){
+   const message=error instanceof StudyBackupConflictError?error.message:'恢复未完成，请保留备份重试。已保存的记录会保留。';
+   if(onError)onError(message);else toast.error(message);
+   return false;
+  }
  };
  const addRecording=async(r:Recording,blob:Blob)=>{
   if(!accountAccess()||activeKey.current!==key||readOnly.current||!editableSnapshot())throw Error('当前学习记录不可写入');
@@ -371,11 +383,11 @@ export function useStudy(owner:string|null,remoteEnabled=true){
   const gen=generation.current;
   const valid=()=>accountAccess()&&gen===generation.current&&activeKey.current===key&&!readOnly.current&&!options.signal?.aborted;
   if(!valid())throw Error('账号或记录范围已变化，回听已取消');
-  let blob:Blob|undefined;
-  try{blob=await getAudio(key+':'+r.id);}catch(error){if(!owner||!remoteEnabled||!r.uploaded)throw error;}
+  let blob:Blob|undefined,localReadSucceeded=false;
+  try{blob=await getAudio(key+':'+r.id);localReadSucceeded=true;}catch(error){if(!owner||!remoteEnabled||!r.uploaded)throw error;}
   if(!valid())throw Error('账号或记录范围已变化，回听已取消');
   if(blob)return URL.createObjectURL(blob); // Originals remain authoritative.
-  if(!owner||!remoteEnabled||!r.uploaded)throw Error('找不到这段本机录音，当前范围没有可读取的云端副本');
+  if(!owner||!remoteEnabled||!r.uploaded)throw new MissingRecordingAudioError('找不到这段本机录音，当前范围没有可读取的云端副本');
   const cache=remoteAudioCache.current;if(!cache)throw Error('录音缓存尚未准备完成，请稍后重试');
   const controller=new AbortController(),cancel=()=>controller.abort();
   options.signal?.addEventListener('abort',cancel,{once:true});
@@ -384,7 +396,21 @@ export function useStudy(owner:string|null,remoteEnabled=true){
    const result=await cache.get({id:r.id,mime:r.mime,revision:r.createdAt},{signal:controller.signal});
    if(!valid())throw Error('账号或记录范围已变化，回听已取消');
    return URL.createObjectURL(result.blob);
+  }catch(error){
+   if(valid()&&localReadSucceeded)throw new MissingRecordingAudioError('此设备缺少原音频，云端副本暂时无法读取');
+   throw error;
   }finally{clearTimeout(timer);options.signal?.removeEventListener('abort',cancel);}
  };
- return {data:canRead()?data:EMPTY_DATA,ready:ready&&canRead(),recordsReadable:canRead()&&ready&&activeKey.current===key&&!readOnly.current,sync,issues,syncNow,retryIssue,saveProfile,saveTheme,addAttempt,addCheckin,readAttempt,readCheckin,saveQuestionMark,saveResourceTask,restoreBackup,addRecording,recordingUrl};
+ const restoreRecordingFile=async(r:Recording,file:Blob,signal:AbortSignal)=>{
+  const gen=generation.current;
+  const guard=()=>{
+   if(signal.aborted||!ready||!accountAccess()||gen!==generation.current||activeKey.current!==key||readOnly.current)throw Error('账号或记录已变化，请重新选择录音');
+   const target=editableSnapshot()?.recordings.find(item=>item.id===r.id);
+   if(!target||target.promptId!==r.promptId||target.createdAt!==r.createdAt||target.mime!==r.mime||target.duration!==r.duration||target.title!==r.title)throw Error('原记录已变化，请重新选择录音');
+  };
+  guard();
+  const checked=await checkRecordingFile(file,r);
+  return restoreMissingAudio(openAudioDB,key+':'+r.id,checked,signal,guard);
+ };
+ return {data:canRead()?data:EMPTY_DATA,ready:ready&&canRead(),recordsReadable:canRead()&&ready&&activeKey.current===key&&!readOnly.current,sync,issues,syncNow,retryIssue,saveProfile,saveTheme,addAttempt,addCheckin,readAttempt,readCheckin,saveQuestionMark,saveResourceTask,restoreBackup,addRecording,recordingUrl,restoreRecordingFile};
 }

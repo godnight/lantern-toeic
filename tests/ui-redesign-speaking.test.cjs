@@ -105,7 +105,7 @@ test('3-second response preparation changes to the real 15-second answer timer',
  const h=harness({prompt:prompts[2]});t.after(h.cleanup);await h.click('开始准备');assert.match(text(h.render()),/00:03/);h.advance(3000);h.render();assert.equal(h.recorders.length,1);assert.equal(h.recorders[0].state,'recording');assert.match(text(h.render()),/00:15/);
 });
 test('microphone denial has an inline retryable error and never claims a recording was saved',async t=>{
- const h=harness({manualPermissions:true});t.after(h.cleanup);const pending=h.click('开始准备');h.permissions[0].reject(Error('permission denied'));await pending;assert.match(text(h.render()),/允许微光托业使用麦克风/);assert.equal(h.saves.length,0);assert.equal(h.button('开始准备').props.disabled,false);assert.equal(nodes(h.render(),node=>node.type==='audio').length,0);
+ const h=harness({manualPermissions:true});t.after(h.cleanup);const pending=h.click('开始准备');h.permissions[0].reject(Error('permission denied'));await pending;assert.match(text(h.render()),/允许微光英语使用麦克风/);assert.equal(h.saves.length,0);assert.equal(h.button('开始准备').props.disabled,false);assert.equal(nodes(h.render(),node=>node.type==='audio').length,0);
  assert.equal(h.captureEvents.filter(row=>row.event==='permission-error').length,1);assert.equal(h.captureEvents.some(row=>row.event==='start'),false);
 });
 test('recorder start diagnostic failure preserves the original ready/error behavior without a fake clip',async t=>{
@@ -151,7 +151,7 @@ test('preparation return and late permission response release microphone without
 test('cancelled permission rejection cannot be attributed to a newer capture trace or clear its pending state',async t=>{
  const h=harness({manualPermissions:true});t.after(h.cleanup);const oldRequest=h.click('开始准备');assert.equal(h.captureEvents.at(-1).traceAttempt,1);h.back();assert.equal(h.closed,0);assert.equal(h.button('开始准备').props.disabled,false);
  const currentRequest=h.click('开始准备');assert.equal(h.permissions.length,2);assert.equal(h.captureEvents.at(-1).event,'permission-request');assert.equal(h.captureEvents.at(-1).traceAttempt,2);const before=JSON.stringify(h.captureEvents);
- h.permissions[0].reject(Error('Obsolete permission rejection'));await oldRequest;assert.equal(JSON.stringify(h.captureEvents),before,'The obsolete rejection must not emit a permission-error on the current trace');assert.equal(h.button('等待麦克风').props.disabled,true,'An obsolete finally must not clear the current pending request');assert.doesNotMatch(text(h.render()),/允许微光托业使用麦克风/);assert.equal(h.recorders.length,0);assert.equal(h.saves.length,0);
+ h.permissions[0].reject(Error('Obsolete permission rejection'));await oldRequest;assert.equal(JSON.stringify(h.captureEvents),before,'The obsolete rejection must not emit a permission-error on the current trace');assert.equal(h.button('等待麦克风').props.disabled,true,'An obsolete finally must not clear the current pending request');assert.doesNotMatch(text(h.render()),/允许微光英语使用麦克风/);assert.equal(h.recorders.length,0);assert.equal(h.saves.length,0);
  h.permissions[1].resolve(h.permissions[1].stream);await currentRequest;assert.equal(h.captureEvents.at(-1).event,'stream-acquired');assert.equal(h.captureEvents.at(-1).traceAttempt,2);assert.equal(h.captureEvents.some(row=>row.event==='permission-error'),false);assert.match(text(h.render()),/准备好了/);assert.equal(h.closed,0);
 });
 test('duplicate native background keeps queued save and uses stop time rather than later delivery time',async t=>{

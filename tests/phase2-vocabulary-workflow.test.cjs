@@ -12,7 +12,7 @@ const cache=new Map();
 function load(file,overrides={},globals={}){
  const key=file+Object.keys(overrides).join();if(!Object.keys(overrides).length&&cache.has(key))return cache.get(key);
  const exports={},source=ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;
- vm.runInNewContext(source,{exports,require(name){if(name in overrides)return overrides[name];if(name.startsWith('@/'))return name.endsWith('.json')?JSON.parse(fs.readFileSync(path.join(root,name.slice(2)),'utf8')):load(name.slice(2)+'.ts');if(name.endsWith('.json'))return JSON.parse(fs.readFileSync(path.resolve(path.dirname(path.join(root,file)),name),'utf8'));return load(path.relative(root,path.resolve(path.dirname(path.join(root,file)),name+'.ts')));},Date,Intl,Map,Set,Promise,Error,JSON,Number,Object,Array,Math,RegExp,Uint8Array,Uint32Array,DataView,TextEncoder,TextDecoder,structuredClone,crypto:crypto.webcrypto,setTimeout,clearTimeout,...globals},{filename:file});
+ vm.runInNewContext(source,{exports,require(name){if(name in overrides)return overrides[name];if(name.endsWith('.mjs'))return require('./helpers/actual-source-loader.cjs').createSourceLoader({root,imports:overrides,globals}).resolve(name,file);if(name.startsWith('@/'))return name.endsWith('.json')?JSON.parse(fs.readFileSync(path.join(root,name.slice(2)),'utf8')):load(name.slice(2)+'.ts');if(name.endsWith('.json'))return JSON.parse(fs.readFileSync(path.resolve(path.dirname(path.join(root,file)),name),'utf8'));return load(path.relative(root,path.resolve(path.dirname(path.join(root,file)),name+'.ts')));},Date,Intl,Map,Set,Promise,Error,JSON,Number,Object,Array,Math,RegExp,Uint8Array,Uint32Array,DataView,TextEncoder,TextDecoder,structuredClone,crypto:crypto.webcrypto,setTimeout,clearTimeout,...globals},{filename:file});
  if(!Object.keys(overrides).length)cache.set(key,exports);return exports;
 }
 const model=load('lib/vocabulary-model.ts');
@@ -41,6 +41,16 @@ async function rate(service,rating='known',explicit){return service.submitRating
 async function next(service,explicit){return service.nextStep('UTC',explicit||await target(service));}
 const successful=result=>assert.ok(['applied','replayed'].includes(result.status),JSON.stringify(result));
 const oldReview=(wordId,grade='remembered',id='old-'+wordId,createdAt='2026-09-01T11:00:00.000Z')=>({id,wordId,createdAt,type:'review',grade});
+
+test('review entry cancellation aborts a partially staged group and preserves previously committed groups',async()=>{
+ const f=await fixture();f.events.set('old-quiet',oldReview('quiet','again'));successful(await f.plan());
+ const daysBefore=plain(await f.repo.list('days'));let allowed=true,checks=0;const commit=f.repo.commit.bind(f.repo);
+ f.repo.commit=(command,guard)=>commit(command,()=>{if(++checks===5)allowed=false;guard?.();});
+ const cancelled=await f.service.startGroup('review','UTC',()=>allowed);
+ assert.equal(cancelled.status,'blocked');assert.ok(checks>=5);assert.equal((await f.repo.list('sessions')).length,0);assert.deepEqual(plain(await f.repo.list('days')),daysBefore);
+ f.repo.commit=commit;allowed=true;const accepted=await f.service.startGroup('review','UTC',()=>allowed);successful(accepted);
+ allowed=false;assert.equal((await f.service.readProjection()).activeSession.id,accepted.id,'a committed group remains intact after leaving');
+});
 
 test('catalog reuses the real 807 scene IDs and 55 expression IDs without fabricated learning',()=>{
  assert.equal(actualCatalog.SCENE_WORDS.length,807);assert.equal(actualCatalog.EXPRESSION_WORDS.length,55);
@@ -182,10 +192,12 @@ function reactHarness(){
  return {react,render(fn){cursor=0;const value=fn(),batch=effects;effects=[];batch.forEach(effect=>effect());return value;}};
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
+// A real AccountAccess keeps these functions stable until its proof changes.
+const allowTestAccess=()=>true;
 test('the public workflow refresh reopens a failed IDB service while timer refreshes never loop',async()=>{
  const f=await fixture(),projection=await f.service.readProjection(),h=reactHarness(),timers=[];let opens=0,closed=0;
  const options={owner:null,nativeMode:false,identityReady:true,timezone:'UTC',legacy:{ready:true,error:'',events:[],backup:()=>({events:[]}),readEvent:()=>undefined,reviewEvent:()=>false}};
- const hook=load('lib/use-vocabulary-workflow.ts',{react:h.react,'./learning-access':{useLearningAccess:()=>()=>true},'./vocabulary-workflow':{createVocabularyWorkflow:async()=>{const generation=++opens;return {readProjection:async()=>{if(generation===1)throw Error('IDB temporarily unavailable');return projection;},close:()=>closed++,candidateStatus:()=> 'available-new'};}}},{window:{addEventListener(){},removeEventListener(){}},setInterval:fn=>{timers.push(fn);return timers.length;},clearInterval(){}});
+ const hook=load('lib/use-vocabulary-workflow.ts',{react:h.react,'./learning-access':{useLearningAccess:()=>allowTestAccess},'./vocabulary-workflow':{createVocabularyWorkflow:async()=>{const generation=++opens;return {readProjection:async()=>{if(generation===1)throw Error('IDB temporarily unavailable');return projection;},close:()=>closed++,candidateStatus:()=> 'available-new'};}}},{window:{addEventListener(){},removeEventListener(){}},setInterval:fn=>{timers.push(fn);return timers.length;},clearInterval(){}});
  const render=()=>h.render(()=>hook.useVocabularyWorkflow(options));render();await tick();let api=render();assert.equal(api.ready,false);assert.match(api.error,/unavailable/);timers.forEach(fn=>fn());await tick();api=render();assert.equal(opens,1);await api.refresh();render();await tick();api=render();assert.equal(opens,2);assert.equal(api.ready,true);assert.equal(api.error,'');assert.ok(closed>=1);
 });
 test('same-page legacy hooks observe invalidations and confirm fixed full review content',()=>{
@@ -199,7 +211,7 @@ test('same-page legacy hooks observe invalidations and confirm fixed full review
 function controlledWorkflowHook(create,legacy){
  const h=reactHarness(),listeners=new Map(),timers=[];
  let options={owner:null,nativeMode:false,identityReady:true,timezone:'UTC',legacy:legacy??{ready:true,error:'',events:[],backup:()=>({events:[]}),readEvent:()=>undefined,reviewEvent:()=>false}};
- const hook=load('lib/use-vocabulary-workflow.ts',{react:h.react,'./learning-access':{useLearningAccess:()=>()=>true},'./vocabulary-workflow':{createVocabularyWorkflow:create}},{window:{addEventListener(name,fn){listeners.set(name,fn);},removeEventListener(name){listeners.delete(name);}},setInterval:fn=>{timers.push(fn);return timers.length;},clearInterval(){}});
+ const hook=load('lib/use-vocabulary-workflow.ts',{react:h.react,'./learning-access':{useLearningAccess:()=>allowTestAccess},'./vocabulary-workflow':{createVocabularyWorkflow:create}},{window:{addEventListener(name,fn){listeners.set(name,fn);},removeEventListener(name){listeners.delete(name);}},setInterval:fn=>{timers.push(fn);return timers.length;},clearInterval(){}});
  return {render:()=>h.render(()=>hook.useVocabularyWorkflow(options)),update:change=>{options={...options,...change};},legacyChanged:events=>{options={...options,legacy:{...options.legacy,events}};},hint:()=>listeners.get('storage')?.()};
 }
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
@@ -257,4 +269,124 @@ test('overlapping actions retain the instance read barrier until each has its ve
  const one=api.savePlan(draft({goal:2})),two=api.savePlan(draft({goal:3}));h.hint();a.resolve({status:'applied'});await one;
  assert.equal(reads,before+1);h.hint();await tick();assert.equal(reads,before+1,'The other action still owns a barrier');
  b.resolve({status:'applied'});await two;await tick();assert.equal(reads,before+2);assert.equal(h.render().ready,true);f.service.close();
+});
+
+test('extra practice classifies the current day even when the last published projection is yesterday',async()=>{
+ const f=await fixture();
+ try{
+  for(const row of words)f.events.set('old-'+row.id,oldReview(row.id));
+  successful(await f.plan(draft({goal:3,weekdays:[]})));successful(await f.service.addCandidate(words[0],'manual-review'));
+  successful(await f.service.startGroup('review'));successful(await rate(f.service));successful(await next(f.service));
+  assert.equal((await f.service.readProjection()).daily.reviewDone,1);assert.equal(f.service.candidateStatus(words[0]),'today-reviewed');
+  f.setTime('2026-09-02T00:00:01.000Z');
+  const started=await f.service.startGroup('extra');successful(started);
+  assert.equal(started.session.queue.find(step=>step.wordId===words[0].id).intent,'manual-review','Yesterday’s cached review must not turn today’s first review into reinforcement');
+  assert.equal((await f.service.readProjection()).daily.reviewDone,0);
+ }finally{f.service.close();}
+});
+
+test('extra practice sees a second service’s committed review before this service refreshes its UI',async()=>{
+ const a=await fixture();let b;
+ try{
+  for(const row of words)a.events.set('old-'+row.id,oldReview(row.id));
+  successful(await a.plan(draft({goal:3,weekdays:[]})));assert.equal((await a.service.readProjection()).daily.reviewDone,0);
+  b=await fixture({factory:a.factory,name:a.name,events:a.events});
+  successful(await b.service.addCandidate(words[0],'manual-review'));successful(await b.service.startGroup('review'));
+  successful(await rate(b.service));successful(await next(b.service));
+  assert.equal(a.service.candidateStatus(words[0]),'available-review','The first service still has its previously published projection');
+  const started=await a.service.startGroup('extra');successful(started);
+  assert.equal(started.session.queue.find(step=>step.wordId===words[0].id).intent,'reinforcement','The committed day state, not stale UI state, determines this command');
+  assert.equal((await a.service.readProjection()).daily.reviewDone,1);
+ }finally{b?.service.close();a.service.close();}
+});
+
+// Fault injection is confined to the fixture’s own in-memory IDB. It changes
+// actual stored bytes between snapshot and reconciliation, not the return code.
+async function alterStoredRow(f,storeName,choose,change){
+ const db=await new Promise((resolve,reject)=>{const request=f.factory.open(f.name);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
+ try{await new Promise((resolve,reject)=>{
+  const transaction=db.transaction([storeName],'readwrite'),store=transaction.objectStore(storeName),request=store.index('scope').getAll(f.repo.scopeKey);
+  transaction.oncomplete=resolve;transaction.onerror=()=>reject(transaction.error);transaction.onabort=()=>reject(transaction.error??Error('fixture transaction aborted'));
+  request.onsuccess=()=>{try{const row=request.result.find(choose);assert.ok(row,'fixture row exists');store.put(change(row));}catch(error){transaction.abort();reject(error);}};
+ });}finally{db.close();}
+}
+
+test('a real restore-confirmation revision conflict cannot publish an unconfirmed candidate cache',async()=>{
+ const source=await fixture(),target=await fixture();
+ try{
+  successful(await source.plan());successful(await source.service.addCandidate(words[0],'new'));
+  await target.service.readProjection();assert.equal(target.service.candidateStatus(words[0]),'available-new');
+  assert.equal((await target.repo.restoreBackup(await source.service.exportWorkflow())).status,'committed');
+  const confirm=target.repo.confirmRestored.bind(target.repo);let injected=false,actual;
+  target.repo.confirmRestored=async input=>{
+   if(!injected){injected=true;await alterStoredRow(target,'candidates',row=>row.id.startsWith('vocab:'),row=>({...row,revision:row.revision+1}));}
+   actual=await confirm(input);return actual;
+  };
+  await assert.rejects(target.service.readProjection(),/恢复记录仍待核对/);
+  assert.equal(actual.status,'conflict');assert.equal(target.service.candidateStatus(words[0]),'available-new');
+  assert.equal((await target.repo.list('candidates'))[0].provenance,'restored-unverified');
+  assert.equal(target.writes.length,0);assert.equal(target.events.size,0);
+ }finally{source.service.close();target.service.close();}
+});
+
+test('internal snapshots still reject a corrupt unrelated collection and a corrupt technical receipt',async()=>{
+ for(const fault of ['non-vocabulary-row','receipt']){
+  const f=await fixture();
+  try{
+   successful(await f.plan());
+   if(fault==='non-vocabulary-row'){
+    assert.equal((await f.repo.commit({commandId:'other-domain-record',occurredAt:'2026-09-01T12:00:00.000Z',payload:{note:'fixture'},expected:[{collection:'outbox',id:'other-domain:pending',revision:null}],writes:[{collection:'outbox',id:'other-domain:pending',revision:1,value:{note:'original'}}]})).status,'committed');
+    await alterStoredRow(f,'outbox',row=>row.id==='other-domain:pending',row=>({...row,value:{note:'corrupt without canonical update'}}));
+   }else await alterStoredRow(f,'receipts',()=>true,row=>({...row,receipt:{...row.receipt,payloadHash:'0'.repeat(64)}}));
+   await assert.rejects(f.repo.readSnapshot(),error=>error.reason==='corrupt');
+   await assert.rejects(f.service.readProjection(),error=>error.reason==='corrupt');
+   await assert.rejects(f.repo.exportBackup(),error=>error.reason==='corrupt');
+   assert.equal(f.writes.length,0);assert.equal(f.events.size,0);
+  }finally{f.service.close();}
+ }
+});
+
+test('internal snapshots omit export annotations while an exactly registered teaching snapshot retains its export source index',async()=>{
+ const known=words[0],canonical=load('lib/domain-command.ts'),sourceSha256=crypto.createHash('sha256').update(canonical.canonicalJson(known)).digest('hex');
+ const source={text:true,audio:false,image:false,label:'AI 辅助生成',textLabel:'AI 辅助',sourceSha256,AIGC:{Label:'1',ContentProducer:'Synthetic test',ProduceID:'snapshot-test',ReservedCode1:'',ContentPropagator:'Synthetic test',PropagateID:'snapshot-test',ReservedCode2:''}};
+ // Production's default registry is deliberately empty until build admission.
+ // Only this exact source registration is synthetic; the actual exporter,
+ // metadata validator and IDB implementation remain in use.
+ const tested=require('./helpers/actual-source-loader.cjs').createSourceLoader({root,imports:{'./ai-content-provenance':{
+  getWordAiSource:word=>canonical.canonicalJson(word)===canonical.canonicalJson(known)?source:undefined,getQuestionAiSource:()=>undefined,getExamAiSource:()=>undefined,
+ }}}).load('lib/learning-domain-repository.ts');
+ const repo=await tested.openLearningDomainRepository(scope,{factory:new IDBFactory(),name:'snapshot-export-'+crypto.randomUUID()});
+ try{
+  assert.equal((await repo.commit({commandId:'snapshot-export-boundary',occurredAt:'2026-09-01T12:00:00.000Z',payload:{word:known},expected:[{collection:'candidates',id:'export-boundary',revision:null}],writes:[{collection:'candidates',id:'export-boundary',revision:1,value:{word:known}}]})).status,'committed');
+  const internal=plain(await repo.readSnapshot()),exported=plain(await repo.exportBackup());
+  assert.equal(Object.hasOwn(internal,'metadata'),false);assert.equal(exported.metadata.AIGC.members.length,1);
+  assert.equal(exported.metadata.AIGC.members[0].sourceSha256,sourceSha256);
+  const withoutMetadata={...exported};delete withoutMetadata.metadata;assert.deepEqual(withoutMetadata,internal);
+  assert.deepEqual(plain(await repo.readSnapshot()),internal,'Generating an export cannot mutate canonical records or receipts');
+ }finally{repo.close();}
+});
+
+test('due projection preserves the original SRS result for interleaved same-time reviews, corrections and early practice',async()=>{
+ const f=await fixture();
+ try{
+  const remembered=oldReview('quiet','remembered','quiet-first','2026-09-01T11:00:00.000Z');
+  const events=[
+   oldReview('available','remembered','available-first','2026-09-01T09:00:00.000Z'),remembered,
+   oldReview('invoice','again','invoice-first','2026-09-01T10:00:00.000Z'),
+   {id:'quiet-correct',wordId:'quiet',createdAt:'2026-09-01T11:05:00.000Z',type:'review-correction',reviewId:remembered.id,reviewHash:model.vocabularyReviewHash(remembered),grade:'again'},
+   oldReview('available','remembered','available-early','2026-09-01T10:00:00.000Z'),
+   oldReview('quiet','remembered','quiet-early','2026-09-01T11:06:00.000Z'),
+   oldReview('quiet','remembered','quiet-z','2026-09-01T11:10:00.000Z'),
+   {id:'quiet-mark',wordId:'quiet',createdAt:'2026-09-01T11:10:00.000Z',type:'mark',starred:true,revision:4},
+   oldReview('quiet','remembered','quiet-a','2026-09-01T11:10:00.000Z'),
+  ];
+  for(const event of events)f.events.set(event.id,event);
+  const original=JSON.stringify([...f.events.values()]);
+  for(const time of ['2026-09-01T11:11:00.000Z','2026-09-02T09:00:00.000Z','2026-09-02T11:10:00.000Z']){
+   f.setTime(time);const now=Date.parse(time),expected=words.filter(word=>{const state=model.vocabularyState(events,word.id);return state.due>0&&state.due<=now;}).map(word=>word.id).sort();
+   const p=await f.service.readProjection();assert.deepEqual(plain(p.daily.reviewWordIds).sort(),expected,time);assert.equal(p.counts.reviewDue,expected.length);
+  }
+  assert.deepEqual(plain(model.vocabularyState(events,'quiet')),{starred:true,revision:4,level:1,due:Date.parse('2026-09-02T11:10:00.000Z'),reviews:4});
+  assert.equal(JSON.stringify([...f.events.values()]),original);assert.equal(f.writes.length,0);
+ }finally{f.service.close();}
 });

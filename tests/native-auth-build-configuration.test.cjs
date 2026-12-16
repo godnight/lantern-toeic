@@ -69,8 +69,46 @@ test('explicit protected build config changes only an isolated staging copy and 
   const generated = fs.readFileSync(f.target, 'utf8');
   assert.match(generated, /export const AUTH_API_ORIGIN: string = 'https:\/\/auth\.example\.test';/);
   assert.match(generated, /export const AUTH_SESSION_ALIAS: string = 'synthetic-asset-v1';/);
+  assert.match(generated, /export const AUTH_PRACTICE_SYNC_TRIAL: boolean = false;/);
   assert.equal(fs.readFileSync(path.join(root, ...configRelative.split('/')), 'utf8'), original);
   assert.notEqual(run(f.config, f.stage).status, 0, 'unknown or already configured staged source is not overwritten');
+});
+
+test('the scoped trial explicitly pairs the account origin and alias with practice v2 in staging', t => {
+  const f = fixture(t);
+  fs.writeFileSync(f.config, JSON.stringify({ schemaVersion: 1, apiOrigin: origin, sessionAlias: alias,
+    practiceSync: 'native-practice-v2' }));
+  const result = run(f.config, f.stage);
+  assert.equal(result.status, 0, result.stderr);
+  const generated = fs.readFileSync(f.target, 'utf8');
+  assert.match(generated, /export const AUTH_PRACTICE_SYNC_TRIAL: boolean = true;/);
+  assert.match(generated, /AUTH_WORD_RATING_TRIAL: boolean = false;/);
+  assert.match(generated, /AUTH_PRACTICE_GROUP_TRIAL: boolean = false;/);
+  assert.ok(generated.includes(`AUTH_API_ORIGIN: string = '${origin}';`));
+  assert.ok(generated.includes(`AUTH_SESSION_ALIAS: string = '${alias}';`));
+});
+
+test('only the paired word-card-v1 option enables word ratings', t => {
+  const f=fixture(t);
+  fs.writeFileSync(f.config, JSON.stringify({schemaVersion:1,apiOrigin:origin,sessionAlias:alias,
+    practiceSync:'native-practice-v2',wordRatingSync:'word-card-v1'}));
+  assert.equal(run(f.config,f.stage).status,0);
+  const generated=fs.readFileSync(f.target,'utf8');
+  assert.match(generated,/AUTH_PRACTICE_SYNC_TRIAL: boolean = true;/);
+  assert.match(generated,/AUTH_WORD_RATING_TRIAL: boolean = true;/);
+  assert.match(generated,/AUTH_PRACTICE_GROUP_TRIAL: boolean = false;/);
+});
+
+test('group handoff needs both explicitly selected protocols in staging', t => {
+  const f=fixture(t);
+  fs.writeFileSync(f.config,JSON.stringify({schemaVersion:1,apiOrigin:origin,sessionAlias:alias,
+    practiceSync:'native-practice-v2',practiceGroups:'practice-group-v1'}));
+  const result=run(f.config,f.stage);
+  assert.equal(result.status,0,result.stderr);
+  const generated=fs.readFileSync(f.target,'utf8');
+  assert.match(generated,/AUTH_PRACTICE_GROUP_TRIAL: boolean = true;/);
+  assert.match(generated,/AUTH_PRACTICE_SYNC_TRIAL: boolean = true;/);
+  assert.match(generated,/AUTH_WORD_RATING_TRIAL: boolean = false;/);
 });
 
 test('unsafe config, unexpected fields and Git checkouts fail without modifying staged source', t => {
@@ -82,6 +120,12 @@ test('unsafe config, unexpected fields and Git checkouts fail without modifying 
     { schemaVersion: 1, apiOrigin: 'https://auth.example.test/path', sessionAlias: alias },
     { schemaVersion: 1, apiOrigin: origin, sessionAlias: "bad'alias" },
     { schemaVersion: 1, apiOrigin: origin, sessionAlias: alias, password: 'not-accepted' },
+    { schemaVersion: 1, apiOrigin: origin, sessionAlias: alias, practiceSync: true },
+    { schemaVersion: 1, apiOrigin: origin, sessionAlias: alias, wordRatingSync: 'word-card-v1' },
+    { schemaVersion: 1, apiOrigin: origin, sessionAlias: alias, practiceSync:'native-practice-v2',wordRatingSync:true },
+    { schemaVersion: 1, apiOrigin: origin, sessionAlias: alias, practiceGroups: 'practice-group-v1' },
+    { schemaVersion: 1, apiOrigin: origin, sessionAlias: alias, practiceGroups: true, practiceSync:'native-practice-v2' },
+    { schemaVersion: 1, apiOrigin: origin, sessionAlias: alias, practiceSync: 'native-m2a-v1' },
   ]) {
     fs.writeFileSync(f.config, JSON.stringify(candidate));
     const result = run(f.config, f.stage);
@@ -93,6 +137,17 @@ test('unsafe config, unexpected fields and Git checkouts fail without modifying 
   fs.writeFileSync(path.join(f.stage, '.git'), 'gitdir: synthetic');
   assert.notEqual(run(f.config, f.stage).status, 0);
   assert.equal(fs.readFileSync(f.target, 'utf8'), original);
+});
+
+test('one paired staging configuration can enable both independent channels', t => {
+  const f=fixture(t);
+  fs.writeFileSync(f.config,JSON.stringify({schemaVersion:1,apiOrigin:origin,sessionAlias:alias,
+    practiceSync:'native-practice-v2',practiceGroups:'practice-group-v1',wordRatingSync:'word-card-v1'}));
+  const result=run(f.config,f.stage);
+  assert.equal(result.status,0,result.stderr);
+  const generated=fs.readFileSync(f.target,'utf8');
+  for(const name of ['AUTH_PRACTICE_SYNC_TRIAL','AUTH_WORD_RATING_TRIAL','AUTH_PRACTICE_GROUP_TRIAL'])
+    assert.ok(generated.includes('export const '+name+': boolean = true;'),name);
 });
 
 test('missing or unreviewed staged Asset store cannot silently use a different namespace', t => {

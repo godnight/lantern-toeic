@@ -1,12 +1,15 @@
 'use client';
+import {PUBLIC_COURSE_EDITION} from '@/lib/public-course-edition';
 import {useEffect,useLayoutEffect,useRef,useState,type KeyboardEvent,type MouseEvent,type ReactNode} from 'react';
 import {ArrowUpRight,Bookmark,BookOpen,ChevronLeft,FileText,Headphones,Library,RefreshCw,Search,SlidersHorizontal,Video,X} from 'lucide-react';
 import {safeDiscoveryUrl} from '@/lib/discovery-catalog';
 import {createDiscoveryFavoritesStore,type DiscoveryFavoritesResult} from '@/lib/discovery-favorites';
+import {createBilibiliStore} from '@/lib/discovery-bilibili';
 import {readDiscoveryReturn,readDiscoveryReturnSnapshot,rememberDiscoveryReturn,clearDiscoveryReturn,type DiscoveryCategory,type DiscoveryReturnState} from '@/lib/discovery-return';
 import {DISCOVERY_SEED,readDiscoveryFeedCache,refreshDiscoveryFeed} from '@/lib/discovery-feed';
 import type {DiscoveryContentKind,DiscoveryFeedSnapshot,DiscoveryItem,DiscoverySourceStatus} from '@/lib/discovery-feed-contract';
 import type {DiscoveryResume} from '@/lib/native-workspace-resume';
+import BilibiliDirectory from './discovery-bilibili';
 import './discovery.css';
 import './kimi-discovery.css';
 
@@ -57,6 +60,7 @@ export default function DiscoveryView({owner,canAccess,library,active=true,libra
  const [viewState,setView]=useState<View>(()=>{const saved=canAccess()?(initialReturn===undefined?readDiscoveryReturn(owner):initialReturn):null;return saved?fromSaved(saved):initialNativeView&&canAccess()?{scope,...initialNativeView}:fromSaved(null);});
  const view=viewState.scope===scope?viewState:fromSaved(null);
  const [favorites,setFavorites]=useState<{scope:string;result:DiscoveryFavoritesResult}|null>(null),[notice,setNotice]=useState('');
+ const [bilibiliSaved,setBilibiliSaved]=useState<{scope:string;count:number|null}|null>(null);
  const [feed,setFeed]=useState<ScopedFeed>(()=>({scope,snapshot:canAccess()?readSnapshot():seedSnapshot(),pending:true}));
  const [refreshCount,setRefreshCount]=useState(0),[sourcesOpen,setSourcesOpen]=useState(false);
  const [failedCovers,setFailedCovers]=useState<ReadonlySet<string>>(()=>new Set());
@@ -79,7 +83,12 @@ export default function DiscoveryView({owner,canAccess,library,active=true,libra
   catch{setFavorites({scope,result:{status:'blocked',reason:'storage'}});return()=>{if(current.current.generation===generation)current.current.alive=false;};}
   store.current=value;
   const reload=()=>{if(matching())setFavorites({scope,result:value.read()});};reload();
-  const changed=(event:StorageEvent)=>{if(event.key===null||event.key===value.key)reload();};
+  // The B站 panel is hidden in article/podcast filters, but its saved entries
+  // still count when deciding whether the overall collection is truly empty.
+  let bilibili:ReturnType<typeof createBilibiliStore>|null=null;
+  try{bilibili=createBilibiliStore({owner,storage:window.localStorage,canAccess,isCurrent:matching});}catch{/* Report an unknown count; never claim an unreadable collection is empty. */}
+  const reloadBilibili=()=>{if(!matching())return;const result=bilibili?.read();setBilibiliSaved({scope,count:result?.status==='ready'?result.state.favorites.length:null});};reloadBilibili();
+  const changed=(event:StorageEvent)=>{if(event.key===null||event.key===value.key)reload();if(event.key===null||event.key===bilibili?.key)reloadBilibili();};
   window.addEventListener('storage',changed);
   return()=>{if(current.current.generation===generation)current.current.alive=false;window.removeEventListener('storage',changed);if(store.current===value)store.current=null;};
  },[owner,canAccess]);
@@ -116,6 +125,8 @@ export default function DiscoveryView({owner,canAccess,library,active=true,libra
  const entries=visibleEntries.filter(entry=>entry.language==='en'&&entry.originalLanguage==='en'&&safeDiscoveryUrl(entry.sourceUrl));
  const found=entries.filter(entry=>selectedSources.has(entry.sourceId)&&(view.category==='all'||view.category==='library'||entry.kind===view.category)&&(!view.savedOnly||savedIds.has(entry.id))&&
   terms.every(term=>normalized([entry.title,entry.author??'',entry.publisher,entry.platform,...entry.tags].join(' ')).includes(term)));
+ const showBilibili=(view.category==='all'||view.category==='video')&&view.sourceIds===undefined,bilibiliCount=allowed&&bilibiliSaved?.scope===scope?bilibiliSaved.count:null;
+ const savedCountsKnown=allowed&&ready&&bilibiliSaved?.scope===scope&&bilibiliCount!==null,anySaved=allowed&&(ids.length>0||(bilibiliCount??0)>0);
  useLayoutEffect(()=>{onLibraryActiveChange?.(active&&view.category==='library');return()=>onLibraryActiveChange?.(false);},[active,view.category,onLibraryActiveChange]);
  useLayoutEffect(()=>{
   const pending=resume.current;if(!active||pending.owner!==owner||!pending.state||!allowed||pending.state.savedOnly&&!ready)return;
@@ -146,6 +157,11 @@ export default function DiscoveryView({owner,canAccess,library,active=true,libra
   if(!saved)setNotice('返回位置未能保存，原站尚未打开。请稍后重试。');
   return saved;
  };
+ const beforeBilibili=(id:string)=>{
+  if(!permitted()||!current.current.active||!active)return false;
+  const saved=rememberDiscoveryReturn(owner,{category:view.category,query:view.query,savedOnly:view.savedOnly,scroll:window.scrollY,entryId:id,entryControl:'source',...view.sourceIds!==undefined?{sourceIds:[...view.sourceIds]}:{}});
+  if(!saved)setNotice('返回位置未能保存，原站尚未打开。请稍后重试。');return saved;
+ };
  const externalClick=(entry:DiscoveryItem,control:SourceControl)=>(event:MouseEvent<HTMLAnchorElement>)=>{if(!beforeExternal(entry,control))event.preventDefault();};
  const refresh=()=>{if(permitted()&&current.current.active&&!feedState.pending){captureView();setRefreshCount(count=>count+1);}};
  const closeSources=()=>{captureView();setSourcesOpen(false);requestAnimationFrame(()=>{if(permitted()&&current.current.active)sourceButton.current?.focus({preventScroll:true});});};
@@ -170,6 +186,7 @@ export default function DiscoveryView({owner,canAccess,library,active=true,libra
    <div className="discovery-refresh"><div className="discovery-refresh-copy"><p className="discovery-refresh-result" role="status" aria-live="polite">{refreshMessage}</p><p className="discovery-refresh-time">{successTime(snapshot.lastSuccessAt??snapshot.refreshedAt)}</p></div><button type="button" className="discovery-refresh-button" aria-disabled={!allowed||feedState.pending} onClick={refresh}><RefreshCw size={17} aria-hidden="true"/>{outcome?.outcome==='failed'||outcome?.outcome==='partial'?'重试':'刷新'}</button></div>
    {view.savedOnly&&<p className="discovery-storage-note">收藏仅保存在此设备，不随学习记录备份导出。</p>}
    {blocked&&<p className="discovery-notice" role="alert">收藏暂时无法读取，已有记录未修改。原站目录仍可浏览。</p>}
+   {showBilibili&&<BilibiliDirectory key={scope} owner={owner} canAccess={canAccess} isCurrent={permitted} active={active} savedOnly={view.savedOnly} query={view.query} onBeforeExternal={item=>beforeBilibili(item.id)} onLink={(id,node)=>setSourceLink(id,'source',node)} onSavedCount={count=>{if(count!==null&&permitted())setBilibiliSaved(previous=>previous?.scope===scope&&previous.count===count?previous:{scope,count});}}/>}
    <div className="discovery-results">{found.map(entry=>{
     const saved=ids.includes(entry.id),KindIcon=kindIcons[entry.kind],cover=entry.cover&&safeCover(entry.cover.src)?entry.cover:null,coverFailed=failedCovers.has(entry.id);
     const programPage=programPageSources.has(entry.sourceId);
@@ -183,7 +200,8 @@ export default function DiscoveryView({owner,canAccess,library,active=true,libra
      <div className="discovery-actions"><a ref={node=>setSourceLink(entry.id,'source',node)} data-discovery-control="source" data-discovery-source={entry.id} href={entry.sourceUrl} target="_blank" rel="noopener noreferrer" onClick={externalClick(entry,'source')}>{programPage?'打开节目页':entry.kind==='article'?'阅读原文':'打开原站'}<ArrowUpRight size={16} aria-hidden="true"/><span className="sr-only">：{entry.title}</span></a><button type="button" className="discovery-bookmark" data-discovery-save={entry.id} aria-label={`${saved?'取消收藏':'收藏'}：${entry.title}`} aria-pressed={saved} disabled={!allowed||!ready} onClick={()=>toggle(entry)}><Bookmark size={19} aria-hidden="true"/></button></div>
     </article>;
    })}</div>
-   {!found.length&&<div className="discovery-empty"><p>{view.savedOnly&&!ids.length?'还没有收藏。看到喜欢的内容，点一下书签。':selectedSources.size===0?'选择一个内容来源，开始浏览。':'没有找到相关内容。换个关键词试试。'}</p>{(view.query||view.category!=='all'||view.savedOnly||view.sourceIds!==undefined)&&<button type="button" onClick={()=>change({query:'',category:'all',savedOnly:false,sourceIds:undefined})}>查看全部内容</button>}</div>}
+   {view.savedOnly&&!showBilibili&&bilibiliSaved?.scope===scope&&bilibiliCount===null&&<p className="discovery-notice" role="alert">B站收藏暂时无法读取，原记录已保留。</p>}
+   {!found.length&&(!view.savedOnly||savedCountsKnown&&!(showBilibili&&(bilibiliCount??0)>0))&&<div className="discovery-empty"><p>{view.savedOnly?(anySaved?'当前筛选暂无内容':'还没有收藏。看到喜欢的内容，点一下书签。'):PUBLIC_COURSE_EDITION&&!sources.length?'本版暂无推荐内容。':selectedSources.size===0?'选择一个内容来源，开始浏览。':'没有找到相关内容。换个关键词试试。'}</p>{!(view.savedOnly&&anySaved)&&(view.query||view.category!=='all'||view.savedOnly||view.sourceIds!==undefined)&&<button type="button" onClick={()=>change({query:'',category:'all',savedOnly:false,sourceIds:undefined})}>查看全部内容</button>}</div>}
    {notice&&<p className="discovery-notice discovery-toast" role="status" aria-live="polite">{notice}</p>}
   </div>
   {sourcesOpen&&<div className="discovery-sheet-backdrop" onClick={event=>{if(event.target===event.currentTarget)closeSources();}}><div className="discovery-sheet" ref={sheet} role="dialog" aria-modal="true" aria-labelledby="discovery-sheet-title" onKeyDown={sourceKey}><div className="discovery-sheet-grip" aria-hidden="true"/><div className="discovery-sheet-heading"><h2 id="discovery-sheet-title">内容来源</h2><button type="button" ref={sheetClose} className="discovery-icon-button" aria-label="关闭" onClick={closeSources}><X size={20} aria-hidden="true"/></button></div><p className="discovery-sheet-note">英文原生内容</p>{sources.map(source=><label className="discovery-source-option" key={source.id}><span className="discovery-source-mark" aria-hidden="true">{source.label.slice(0,1).toUpperCase()}</span><span>{source.label}</span><input type="checkbox" aria-label={source.label} checked={selectedSources.has(source.id)} disabled={!allowed} onChange={()=>toggleSource(source.id)}/></label>)}<button type="button" className="discovery-sheet-done" onClick={closeSources}>完成</button><button type="button" className="discovery-sheet-refresh" disabled={!allowed||feedState.pending} onClick={refresh}><RefreshCw size={16} aria-hidden="true"/>刷新来源</button></div></div>}

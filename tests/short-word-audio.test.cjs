@@ -40,6 +40,7 @@ check('source replacement cannot confirm',{afterFirst:({m,at})=>at(300,()=>{m.sr
 check('seek during startup cannot confirm',{afterFirst:({m,at})=>at(300,()=>{m.seeking=true;m.emit('seeking');})});
 check('waiting interruption cannot confirm',{afterFirst:({m,at})=>{at(300,()=>m.emit('waiting'));at(310,()=>m.emit('playing'));}});
 check('media error cannot confirm',{afterFirst:({m,at})=>at(300,()=>{m.error={code:3};m.emit('error');})});
+test('short-word error uses the actual unavailable-media classification',async()=>{const e=environment();try{await e.trace({afterFirst:({m,at})=>at(300,()=>{m.error={code:3};m.emit('error');})});assert.equal(e.errors,1);assert.equal(e.failures[0].reason,'media-error');assert.equal(e.failures[0].category,'unavailable');assert.equal(e.confirmed,0);}finally{e.dispose();}});
 check('metadata shrink then restore cannot confirm',{afterFirst:({m,at})=>{at(300,()=>{m.duration=.9;m.emit('durationchange');});at(330,()=>{m.duration=.975;m.emit('durationchange');});}});
 check('metadata growth then restore cannot confirm',{afterFirst:({m,at})=>{at(300,()=>{m.duration=1.1;m.emit('durationchange');});at(330,()=>{m.duration=.975;m.emit('durationchange');});}});
 check('ended event without actual ended state cannot complete',{trueEnded:false});

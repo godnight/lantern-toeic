@@ -33,6 +33,51 @@ const writeFor=(state,change={},operationId=crypto.randomUUID())=>({operationId,
 const changeMaterial=(state,patch)=>({...plain(state.training),materials:state.training.materials.map((m,i)=>i===0?{...plain(m),...patch}:plain(m))});
 const validate=backup=>workflow.validatePracticeWorkflowBackup(backup,questions,storage.workflowScopeKey(scope));
 
+test('unsubmitted answer draft survives reopen and backup without creating an attempt',async()=>{
+ const a=await setup(),id=await start(a.value,[questions[0],questions[1]]),state=await session(a.value,id),raw=plain((await a.value.repository.read('sessions',id)).value);
+ assert.equal('training'in raw,false);const op=writeFor(state,{answerDraft:{qid:'a',contentHash:model.questionContentHash(questions[0]),choice:1,confidence:'uncertain'}});
+ assert.equal((await a.value.updateTraining(id,op)).status,'updated');assert.equal(a.facts.attempts.size,0);const backup=plain(await a.value.repository.exportBackup());assert.doesNotThrow(()=>validate(backup));a.value.close();
+ const reopened=await setup({factory:a.factory,facts:a.facts});assert.equal((await reopened.value.resume(id)).status,'restored');assert.deepEqual(plain((await session(reopened.value,id)).training.answerDraft),plain(op.training.answerDraft));assert.equal(reopened.facts.attempts.size,0);
+ const restored=await setup({facts:a.facts});assert.equal((await restored.value.repository.restoreBackup(backup)).status,'committed');assert.deepEqual(plain((await session(restored.value,id)).training.answerDraft),plain(op.training.answerDraft));assert.equal(restored.facts.attempts.size,0);restored.value.close();
+ const b=await setup({scope:{kind:'web-owner',ownerId:'bob'},factory:a.factory});assert.equal((await b.value.readProjection()).sessions.length,0);assert.notEqual((await b.value.repository.restoreBackup(backup)).status,'committed');
+ assert.equal((await reopened.value.submit(id,1,5,0,()=>false,'uncertain')).status,'blocked');assert.equal(reopened.facts.attempts.size,0);
+ assert.equal((await reopened.value.submit(id,1,5,0,()=>true,'uncertain')).status,'applied');assert.equal((await reopened.value.next(id,0)).status,'applied');assert.equal((await session(reopened.value,id)).training.answerDraft,undefined);assert.equal(reopened.facts.attempts.size,1);reopened.value.close();b.value.close();
+});
+test('draft rejects future questions, changed content and invalid answer choice without saving',async()=>{
+ const {value}=await setup(),id=await start(value,[questions[0],questions[1]]),state=await session(value,id);
+ for(const answerDraft of [{qid:'b',contentHash:model.questionContentHash(questions[1]),choice:0,confidence:'certain'},{qid:'a',contentHash:'0'.repeat(64),choice:0,confidence:'certain'},{qid:'a',contentHash:model.questionContentHash(questions[0]),choice:5,confidence:'uncertain'}]){
+  const op=writeFor(state,{answerDraft});assert.equal((await value.updateTraining(id,op)).status,'blocked');
+ }
+ assert.equal((await session(value,id)).training.answerDraft,undefined);value.close();
+});
+test('answer draft saves choice and confidence as one atomic conflict value',()=>{
+ const base=snapshot('A'),local=plain(base),remote=plain(base),hash='a'.repeat(64);
+ local.answerDraft={qid:'a',contentHash:hash,choice:1,confidence:'certain'};remote.answerDraft={qid:'a',contentHash:hash,choice:2,confidence:'uncertain'};
+ const result=training.mergePracticeTraining(base,local,remote);assert.equal(result.conflicts.length,1);assert.deepEqual(plain(result.training.answerDraft),plain(local.answerDraft));assert.deepEqual(plain(result.conflicts[0].remote),plain(remote.answerDraft));
+});
+test('answer draft abort and lost response preserve the operation without adding facts',async()=>{
+ const {value,facts}=await setup(),id=await start(value),state=await session(value,id),op=writeFor(state,{answerDraft:{qid:'a',contentHash:model.questionContentHash(questions[0]),choice:2,confidence:'uncertain'}}),put=IDBObjectStore.prototype.put;
+ IDBObjectStore.prototype.put=function(data,...args){const request=put.call(this,data,...args);if(this.name==='sessions'&&data.id===id&&data.value.training?.answerDraft)request.addEventListener('success',()=>this.transaction.abort());return request;};
+ try{assert.equal((await value.updateTraining(id,op)).status,'blocked');}finally{IDBObjectStore.prototype.put=put;}
+ assert.equal((await session(value,id)).training.answerDraft,undefined);assert.equal(facts.attempts.size,0);
+ const commit=value.repository.commit.bind(value.repository);let first=true;value.repository.commit=async(...args)=>{const result=await commit(...args);if(first&&args[0].commandId==='practice-training:'+op.operationId){first=false;return {status:'unknown',reason:'lost-response'};}return result;};
+ assert.equal((await value.updateTraining(id,op)).status,'unknown');assert.equal((await value.updateTraining(id,op)).status,'replayed');assert.deepEqual(plain((await session(value,id)).training.answerDraft),plain(op.training.answerDraft));assert.equal(facts.attempts.size,0);value.close();
+});
+test('two connections cannot combine different answer and confidence drafts',async()=>{
+ const a=await setup(),id=await start(a.value),b=await setup({factory:a.factory,facts:a.facts}),state=await session(a.value,id),hash=model.questionContentHash(questions[0]);
+ const left=writeFor(state,{answerDraft:{qid:'a',contentHash:hash,choice:1,confidence:'certain'}}),right=writeFor(state,{answerDraft:{qid:'a',contentHash:hash,choice:2,confidence:'uncertain'}});
+ const result=await Promise.all([a.value.updateTraining(id,left),b.value.updateTraining(id,right)]);assert.equal(result.filter(row=>row.status==='updated').length,1);assert.equal(result.filter(row=>row.status==='conflict').length,1);const saved=plain((await session(a.value,id)).training.answerDraft);assert.ok(canonical.canonicalJson(saved)===canonical.canonicalJson(left.training.answerDraft)||canonical.canonicalJson(saved)===canonical.canonicalJson(right.training.answerDraft));assert.equal(a.facts.attempts.size,0);a.value.close();b.value.close();
+});
+test('identical session ids in two owner partitions retain only their own drafts across reopen',async()=>{
+ const a=await setup(),b=await setup({scope:{kind:'web-owner',ownerId:'bob'},factory:a.factory}),requestId=crypto.randomUUID();
+ const aId=await start(a.value,[questions[0]],{requestId}),bId=await start(b.value,[questions[0]],{requestId});assert.equal(aId,bId);
+ const aState=await session(a.value,aId),bState=await session(b.value,bId),hash=model.questionContentHash(questions[0]);
+ const aWrite=writeFor(aState,{answerDraft:{qid:'a',contentHash:hash,choice:1,confidence:'uncertain'}}),bWrite=writeFor(bState,{answerDraft:{qid:'a',contentHash:hash,choice:2,confidence:'certain'}});
+ assert.equal((await a.value.updateTraining(aId,aWrite)).status,'updated');assert.equal((await b.value.updateTraining(bId,bWrite)).status,'updated');a.value.close();b.value.close();
+ const ar=await setup({factory:a.factory,facts:a.facts}),br=await setup({scope:{kind:'web-owner',ownerId:'bob'},factory:a.factory,facts:b.facts});
+ assert.deepEqual(plain((await session(ar.value,aId)).training.answerDraft),plain(aWrite.training.answerDraft));assert.deepEqual(plain((await session(br.value,bId)).training.answerDraft),plain(bWrite.training.answerDraft));assert.equal(ar.facts.attempts.size,0);assert.equal(br.facts.attempts.size,0);ar.value.close();br.value.close();
+});
+
 test('v1 remains byte-compatible until an explicit training edit; deep work is locked before submission',async()=>{
  const {value,facts}=await setup(),id=await start(value),raw=plain((await value.repository.read('sessions',id)).value),state=await session(value,id);
  assert.equal(raw.schemaVersion,1);assert.equal('training'in raw,false);assert.equal(state.training.materials.length,1);

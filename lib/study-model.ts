@@ -1,5 +1,6 @@
 import {recommendLearningParts} from './learning-recommendation';
 import {studyDayKey} from './study-format';
+import {canonicalHash,canonicalJson} from './domain-command';
 export const THEME_IDS = ['hollow','silk','paper','crystal','whale-bay','whale-moon'] as const;
 export type Theme = typeof THEME_IDS[number];
 // randomUUID is restricted to secure contexts in some browsers; getRandomValues
@@ -13,7 +14,10 @@ export function createId():string {
 export type Profile = { name: string; lrGoal: number; speakingGoal: number; examDate: string; dailyMinutes: number; timezone: string; theme: Theme; weeklyTarget: number; onboarded: boolean };
 export type Question = { id: string; part: number; title: string; groupId?: string; prompt: string; options: string[]; correctIndex: number; explanation: string; evidence: string; skill: string; difficulty: string; passage?: string; transcript?: string; audioText?: string; translation?: string; vocabulary?: {word:string;meaning:string;example:string}[]; image?: string };
 export type Speaking = { id: string; type: string; title: string; prompt: string; prepSeconds: number; answerSeconds: number; guide: string[]; sampleAnswer: string; passage?: string; image?: string };
-export type Attempt = {id:string;qid:string;choice:number;correct:boolean;createdAt:string;seconds:number;mode:'first'|'review'};
+export type Attempt = {id:string;qid:string;choice:number;correct:boolean;createdAt:string;seconds:number;mode:'first'|'review';confidence?:'certain'|'uncertain';contentHash?:string};
+export function validAttemptConfidence(value:Attempt){return value.confidence===undefined&&value.contentHash===undefined||(['certain','uncertain'].includes(value.confidence??'')&&typeof value.contentHash==='string'&&/^[a-f0-9]{64}$/.test(value.contentHash));}
+/** Identity of a single admitted question, independent of the surrounding catalog. */
+export function questionContentHash(q:Question){return canonicalHash(canonicalJson({version:'lantern-question-v1',id:q.id??null,part:q.part??null,title:q.title??null,groupId:q.groupId??null,prompt:q.prompt??null,options:q.options??null,correctIndex:q.correctIndex??null,explanation:q.explanation??null,evidence:q.evidence??null,skill:q.skill??null,difficulty:q.difficulty??null,passage:q.passage??null,transcript:q.transcript??null,audioText:q.audioText??null,translation:q.translation??null,vocabulary:q.vocabulary??null,image:q.image??null}));}
 export type Checkin = {id:string;date:string;minutes:number;load:'轻'|'刚好'|'重';note:string;createdAt:string};
 export type CaptureImplementation='arkweb-pcm-wav'|'harmony-avrecorder-aac'|'browser-mediarecorder';
 export type Recording = {id:string;promptId:string;title:string;createdAt:string;duration:number;mime:string;uploaded?:boolean;note?:string;captureImplementation?:CaptureImplementation};
@@ -69,6 +73,7 @@ export function migrateStudyData(value:unknown):StudyData {
  const result=structuredClone(EMPTY_DATA);
  if(raw.profile&&typeof raw.profile.name==='string')result.profile={...result.profile,...raw.profile};
  for(const key of ['attempts','checkins','recordings'] as const){const items=raw[key];if(Array.isArray(items))(result[key] as Array<{id:string}>)=items.filter(item=>item&&typeof item.id==='string');}
+ if(result.attempts.some(a=>!validAttemptConfidence(a)))throw Error('答题把握记录不受支持，原记录已保留');
  if(Array.isArray(raw.questionMarks))result.questionMarks=mergeMutableRecords(raw.questionMarks.filter(validQuestionMark));
  if(Array.isArray(raw.resourceTasks))result.resourceTasks=mergeMutableRecords(raw.resourceTasks.filter(validResourceTask));
  return result;
@@ -78,8 +83,20 @@ export function dayKey(date:Date|string=new Date(),timezone='Asia/Shanghai'){ret
 export function dayOffset(day:string,offset:number){const d=new Date(day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+offset);return d.toISOString().slice(0,10);}
 export function daysUntil(exam:string,today:string){if(!exam)return null;return Math.ceil((Date.parse(exam+'T12:00:00Z')-Date.parse(today+'T12:00:00Z'))/86400000);}
 export function uniqueById<T extends {id:string}>(items:T[]):T[]{return [...new Map(items.map(x=>[x.id,x])).values()];}
-export function mergeData(local:StudyData,remote:StudyData):StudyData{local=migrateStudyData(local);remote=migrateStudyData(remote);return {schemaVersion:DATA_SCHEMA_VERSION,profile:remote.profile,attempts:uniqueById([...local.attempts,...remote.attempts]).sort((a,b)=>a.createdAt.localeCompare(b.createdAt)),checkins:uniqueById([...local.checkins,...remote.checkins]),recordings:uniqueById([...local.recordings,...remote.recordings]),questionMarks:mergeMutableRecords([...local.questionMarks,...remote.questionMarks]),resourceTasks:mergeMutableRecords([...local.resourceTasks,...remote.resourceTasks])};}
-export function firstAttempts(attempts:Attempt[]){const seen=new Set<string>();return [...attempts].sort((a,b)=>a.createdAt.localeCompare(b.createdAt)).filter(a=>{if(seen.has(a.qid))return false;seen.add(a.qid);return true;});}
+export function mergeData(local:StudyData,remote:StudyData):StudyData{local=migrateStudyData(local);remote=migrateStudyData(remote);const prior=new Map<string,Attempt>();for(const a of [...local.attempts,...remote.attempts]){const old=prior.get(a.id);if(old&&(old.confidence!==a.confidence||old.contentHash!==a.contentHash))throw Error('同一答题标识的把握记录不同，原记录已保留');prior.set(a.id,a);}return {schemaVersion:DATA_SCHEMA_VERSION,profile:remote.profile,attempts:uniqueById([...local.attempts,...remote.attempts]).sort((a,b)=>a.createdAt.localeCompare(b.createdAt)),checkins:uniqueById([...local.checkins,...remote.checkins]),recordings:uniqueById([...local.recordings,...remote.recordings]),questionMarks:mergeMutableRecords([...local.questionMarks,...remote.questionMarks]),resourceTasks:mergeMutableRecords([...local.resourceTasks,...remote.resourceTasks])};}
+export const isExamRemedyQid=(qid:string)=>/^exam-[0-9a-f]{64}-q\d+$/.test(qid);
+export function firstAttempts(attempts:Attempt[]){
+ const chronological=[...attempts].sort((a,b)=>a.createdAt.localeCompare(b.createdAt));
+ const selected=new Map<string,Attempt>();
+ for(const attempt of chronological){
+  if(isExamRemedyQid(attempt.qid))continue;
+  const prior=selected.get(attempt.qid);
+  // A clock skew on another device cannot promote its review to a first
+  // answer. Old histories with no explicit first keep their earliest fact.
+  if(!prior||(prior.mode!=='first'&&attempt.mode==='first'))selected.set(attempt.qid,attempt);
+ }
+ return [...selected.values()].sort((a,b)=>a.createdAt.localeCompare(b.createdAt));
+}
 // Use the user's local day and only earlier history: answering today's task
 // must not replace that task, including after a restart later the same day.
 export function dailyPlan(data:StudyData,questions:Question[],prompts:Speaking[],today=dayKey(new Date(),data.profile.timezone)){
@@ -97,15 +114,15 @@ export function dailyPlan(data:StudyData,questions:Question[],prompts:Speaking[]
 export function reviewSchedule(attempts:Attempt[],now=Date.now()){
  const grouped=new Map<string,Attempt[]>();for(const a of attempts){const arr=grouped.get(a.qid)||[];arr.push(a);grouped.set(a.qid,arr);}
  return [...grouped.entries()].map(([qid,arr])=>{
-  arr.sort((a,b)=>a.createdAt.localeCompare(b.createdAt));let streak=0;let due=0;let wrong=false;
-  for(const a of arr){const at=Date.parse(a.createdAt);if(!a.correct){streak=0;wrong=true;due=at+86400000;}else{wrong=false;if(due===0||at>=due){streak++;const days=[1,1,3,7,14,30][Math.min(streak,5)];due=at+days*86400000;}}}
-  return {qid,due,streak,wrong,isDue:due<=now};
+  arr.sort((a,b)=>a.createdAt.localeCompare(b.createdAt));let streak=0;let due=0;let wrong=false;const confirmation=new Set<string>();
+  for(const a of arr){const at=Date.parse(a.createdAt);if(a.contentHash){if(!a.correct)confirmation.delete(a.contentHash);else if(a.confidence==='uncertain')confirmation.add(a.contentHash);else if(a.confidence==='certain'&&a.mode==='review')confirmation.delete(a.contentHash);}if(!a.correct){streak=0;wrong=true;due=at+86400000;}else{wrong=false;if(due===0||at>=due){streak++;const days=[1,1,3,7,14,30][Math.min(streak,5)];due=at+days*86400000;}}}
+  return {qid,due,streak,wrong,confirmationHashes:[...confirmation],isDue:due<=now};
  }).sort((a,b)=>Number(b.wrong)-Number(a.wrong)||a.due-b.due);
 }
 export function chooseQuestions(questions:Question[],attempts:Attempt[],part:number|undefined,count:number){
  if(!Number.isFinite(count)||count<=0)return [];
- const pool=questions.filter(q=>!part||q.part===part);const byId=new Map(reviewSchedule(attempts).map(x=>[x.qid,x]));const ranked=[...pool].sort((a,b)=>{
- const rank=(q:Question)=>{const h=byId.get(q.id);return !h?1:h.wrong||h.isDue?0:2;};return rank(a)-rank(b)||(byId.get(a.id)?.due||0)-(byId.get(b.id)?.due||0);
+ const pool=questions.filter(q=>!part||q.part===part);const byId=new Map(reviewSchedule(attempts).map(x=>[x.qid,x])),ranks=new Map<Question,number>();const rank=(q:Question)=>{const prior=ranks.get(q);if(prior!==undefined)return prior;const h=byId.get(q.id),value=!h?1:h.wrong||h.isDue||h.confirmationHashes.length>0&&h.confirmationHashes.includes(questionContentHash(q))?0:2;ranks.set(q,value);return value;};const ranked=[...pool].sort((a,b)=>{
+ return rank(a)-rank(b)||(byId.get(a.id)?.due||0)-(byId.get(b.id)?.due||0);
  });
  // The count is a target, not permission to split a shared conversation/passage.
  // Keep the source order within a group even when a later item is due first.

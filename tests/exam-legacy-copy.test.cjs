@@ -8,6 +8,7 @@ const fixture=require('./fixtures/synthetic-exam.cjs');
 const root=path.resolve(__dirname,'..');
 const {load}=createSourceLoader({root});
 const {openExamRepository}=load('lib/exam-storage.ts');
+const {EXAM_LIMITS}=load('lib/exam-model.ts');
 const legacy='harmony-local-device', account='harmony-usr_aaaaaaaa-1111-4111-8111-111111111111', other='harmony-usr_bbbbbbbb-2222-4222-8222-222222222222';
 const open=(owner,factory,name='legacy-copy-test')=>openExamRepository(owner,{factory,name});
 const selection=(summary,target=account)=>({key:summary.key,fingerprint:summary.fingerprint,targetOwnerId:target,confirmed:true,accountIsCurrent:()=>true});
@@ -137,7 +138,7 @@ test('per-account capacity is enforced during final publication without changing
  const factory=new IDBFactory(),source=await open(legacy,factory),target=await open(account,factory);
  try{
   const {summary}=await source.importPackage(fixture()),stored=await target.importPackage(fixture('existing'));
-  const db=await rawDb(factory);try{const tx=db.transaction('catalog','readwrite'),store=tx.objectStore('catalog'),row=await request(store.get([account,stored.summary.key]));row.bytes=192*1024*1024;await request(store.put(row));await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error)});}finally{db.close();}
+  const db=await rawDb(factory);try{const tx=db.transaction('catalog','readwrite'),store=tx.objectStore('catalog'),row=await request(store.get([account,stored.summary.key]));row.bytes=EXAM_LIMITS.ownerBytes;await request(store.put(row));await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error)});}finally{db.close();}
   await assert.rejects(copy(source,target,selection(summary)),/容量达到限额/);
   assert.equal((await target.listPackages()).length,1);assert.equal((await source.listPackages()).length,1);
  }finally{source.close();target.close();}
