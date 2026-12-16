@@ -1,14 +1,17 @@
 #ai-page-notice { display: none; }
-/* Only the phone edition that supplies the footer opts in. Without :has,
-   the original in-context text/audio notices remain available. The image
-   overlays and metadata are separate and never hidden by this rule. */
+/* Without :has keep the existing in-context labels. Only the build that
+   verified provenance for every theme image adds data-ai-scenes. Image
+   overlays and file metadata remain separate from this shared footer. */
 @supports selector(body:has(.ai-origin-label)) {
-  body:has(> #ai-page-notice):has(.ai-origin-label) {
+  html:has(#ai-page-notice):has(.ai-origin-label),
+  html[data-ai-scenes]:has(#ai-page-notice):has([data-selected-scene], .v041-theme-scene img, .v041-theme-thumb img) {
+    scroll-padding-bottom: var(--ai-notice-space);
+    --ai-notice-display: block;
     --ai-notice-space: calc(27px + env(safe-area-inset-bottom, 0px));
   }
   body:has(> #ai-page-notice) .ai-origin-label { display: none !important; }
-  body:has(.ai-origin-label) > #ai-page-notice {
-    display: block !important;
+  body > #ai-page-notice {
+    display: var(--ai-notice-display, none) !important;
     position: fixed;
     z-index: 130;
     inset: auto 0 0;
@@ -23,13 +26,12 @@
     text-align: center;
   }
   /* Retain window scrolling and leave room at the end of the document. */
-  body:has(> #ai-page-notice):has(.ai-origin-label) > #root::after {
-    display: block;
+  body:has(> #ai-page-notice) > #root::after {
+    display: var(--ai-notice-display, none);
     content: "";
     height: var(--ai-notice-space);
   }
   body:has(> #ai-page-notice) .listening-practice-content .practice-footer {
     bottom: var(--ai-notice-space, 0px);
   }
-  html:has(#ai-page-notice):has(.ai-origin-label) { scroll-padding-bottom: calc(27px + env(safe-area-inset-bottom, 0px)); }
 }

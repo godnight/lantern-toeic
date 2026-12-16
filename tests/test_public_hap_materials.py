@@ -27,6 +27,15 @@ PACK = {'summary': {'modules': [{'distro': {'moduleName': 'entry', 'moduleType':
 sha = lambda value: hashlib.sha256(value).hexdigest()
 
 
+def webp(*chunks):
+    body = b'WEBP' + b''.join(chunks)
+    return b'RIFF' + len(body).to_bytes(4, 'little') + body
+
+
+def riff_chunk(tag, body):
+    return tag + len(body).to_bytes(4, 'little') + body + b'\0' * (len(body) % 2)
+
+
 def zipped(entries):
     stream = io.BytesIO()
     with warnings.catch_warnings():
@@ -237,6 +246,110 @@ const result=labelAiMedia(await readFile(source),'image/png',metadata);await wri
         self.write_manifest(); self.make_hap(entries.items())
         with self.assertRaisesRegex(ValueError, 'PNG payload invariant differs'):
             self.check(self.app, fixture=False)
+
+    def labelled_webp(self, odd=True):
+        # Decodable 1x1 key frame. Exercise both an even-sized frame and a
+        # shorter frame whose last zero is RIFF padding, without theme assets.
+        frame = bytes.fromhex('3001009d012a010001000ec0fe25a400037000000000')
+        source = webp(riff_chunk(b'VP8 ', frame[:-1] if odd else frame))
+        code = """import {labelAiMedia} from './scripts/aigc-media-metadata.mjs';
+const metadata={Label:'1',ContentProducer:JSON.parse(process.argv[2]),ProduceID:'img-1',ReservedCode1:'',
+  ContentPropagator:'fixture',PropagateID:'id',ReservedCode2:''};
+const result=labelAiMedia(Buffer.from(process.argv[1],'hex'),'image/webp',metadata);
+console.log(JSON.stringify({hex:result.bytes.toString('hex'),receipt:result.receipt}));"""
+        producer = '测试<>&"\'' + ('A' if odd else '')
+        result = subprocess.run(['node', '--input-type=module', '-e', code, source.hex(), json.dumps(producer)],
+                                cwd=SCRIPT.parents[2], capture_output=True, check=True)
+        output = json.loads(result.stdout)
+        data = bytes.fromhex(output['hex'])
+        row = dict(output['receipt'], path='resources/rawfile/web/scenes/fixture.webp')
+        self.assertEqual((row['originalBytes'], row['originalSha256']), (len(source), sha(source)))
+        self.assertEqual(row['invariants'], {'nonXmpChunksSha256': sha(source[12:])})
+        self.assertEqual(data[30:60], source[12:])
+        self.assertEqual(int.from_bytes(data[64:68], 'little') % 2, int(odd))
+        return data, row
+
+    def test_webp_node_derivative_in_hap_and_app_requires_public_receipt_and_original_frame(self):
+        for odd in (False, True):
+            data, row = self.labelled_webp(odd)
+            self.document.update(channel='public-release', aiMetadata=dict(
+                schemaVersion=1, kind='exact-ai-metadata-derivations', derivations=[row],
+                unresolved=[], c2paSignaturesRevalidated=False))
+            self.document['files'] = self.rows + [{k: row[k] for k in ('path', 'bytes', 'sha256')}]
+            self.write_manifest()
+            self.make_hap(self.base + [(row['path'], data)])
+            for artifact in (self.hap, self.app):
+                result = self.check(artifact, fixture=False)
+                self.assertEqual(result['aiMetadataVerifiedFiles'], 1)
+                self.assertFalse(result['readyForRelease'])
+        for channel in ('isolated-build-test', 'theme-device-qa'):
+            self.document['channel'] = channel
+            self.write_manifest()
+            with self.assertRaises(ValueError):
+                self.check(self.hap)
+        self.document['channel'] = 'public-release'
+        target = row['path']
+        for path in ('resources/base/media/fixture.webp', 'resources/rawfile/web/fixture.png'):
+            row['path'] = self.document['files'][-1]['path'] = path
+            self.write_manifest()
+            with self.assertRaisesRegex(ValueError, 'WebP derivation path'):
+                self.check(self.hap, fixture=False)
+        row['path'] = self.document['files'][-1]['path'] = target
+        changed = bytearray(data)
+        changed[50] ^= 1  # Compressed data past the VP8 header
+        row['sha256'] = self.document['files'][-1]['sha256'] = sha(changed)
+        self.write_manifest()
+        self.make_hap(self.base + [(row['path'], changed)])
+        with self.assertRaisesRegex(ValueError, 'WebP payload invariant'):
+            self.check(self.app, fixture=False)
+
+    def test_webp_requires_exact_origin_and_metadata(self):
+        data, row = self.labelled_webp()
+        for changes in (dict(originalSha256='0'*64), dict(originalBytes=row['originalBytes']-1),
+                        dict(invariants={'nonXmpChunksSha256': sha(data[38:59])}),
+                        dict(invariants=dict(row['invariants'], extra=True)),
+                        dict(metadata=dict(row['metadata'], extra='unexpected')),
+                        dict(metadata=dict(row['metadata'], ProduceID='img-2'))):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                materials.verify_derivative(data, dict(row, **changes))
+
+    def test_webp_rejects_truncation_padding_reordering_extra_chunks_and_wrong_labels(self):
+        data, row = self.labelled_webp()
+        canvas, frame, xmp = data[12:30], data[30:60], data[60:]
+        cases = [
+            data[:-1], b'RIFX' + data[4:], data[:8] + b'WAVE' + data[12:],
+            webp(frame), webp(canvas, frame), webp(canvas, xmp, frame), webp(canvas, frame, frame, xmp),
+            webp(canvas, frame, xmp, xmp), webp(canvas, frame, xmp, b'\0'),
+            webp(canvas, frame, riff_chunk(b'EXIF', b''), xmp), webp(canvas, b'VP8L'+frame[4:], xmp),
+            webp(canvas, frame[:-1]+b'x', xmp), webp(canvas, frame, xmp[:-1]+b'x'),
+            webp(canvas, frame, xmp[:7]), webp(canvas, frame, xmp[:-1]), webp(canvas, frame, xmp[:-2]),
+            webp(canvas, frame, b'XMP\0'+xmp[4:]), webp(canvas, frame, xmp.replace(b'img-1', b'img-2')),
+            webp(canvas, frame, riff_chunk(b'XMP ', xmp[8:-1] + b' ')),
+        ]
+        for index, bad in enumerate(cases):
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                materials.verify_derivative(bad, row)
+
+    def test_webp_checks_vp8_and_vp8x_independently_of_source_hashes(self):
+        data, row = self.labelled_webp()
+        for index in (20, 21, 24, 26, 27, 29):  # flags, reserved byte, both 24-bit dimensions
+            bad = bytearray(data)
+            bad[index] ^= 1
+            with self.subTest(index=index), self.assertRaisesRegex(ValueError, 'WebP canvas'):
+                materials.verify_derivative(bad, row)
+        original = data[38:59]
+        frames = [original[:10]]
+        for index, mask in ((0, 1), (3, 1), (6, 1), (8, 1), (7, 0x40), (9, 0x80)):
+            changed = bytearray(original)
+            changed[index] ^= mask
+            frames.append(changed)
+        for body in frames:
+            chunk = riff_chunk(b'VP8 ', body)
+            source = webp(chunk)
+            changes = dict(originalSha256=sha(source), originalBytes=len(source),
+                           invariants={'nonXmpChunksSha256': sha(chunk)})
+            with self.subTest(body=body), self.assertRaisesRegex(ValueError, 'WebP (VP8|canvas)'):
+                materials.verify_derivative(webp(data[12:30], chunk, data[60:]), dict(row, **changes))
 
     def test_independent_reader_accepts_id3_versions_and_riff_then_rejects_changed_audio(self):
         code = """import {labelAiMedia} from './scripts/aigc-media-metadata.mjs';

@@ -30,6 +30,13 @@ export function sharedIssues(report){
     !['开始背词','继续背词'].includes(report.unblockedAction)||
     (report.afterCover.length&&!validMarks(report.afterCover,report.unblockedAction)))issues.push('covered or premature startup marker');
   if(report.themes?.length!==themes.length)issues.push('incomplete theme coverage');
+  if(report.pageNotices!==undefined){
+    const rows=report.pageNotices,slots=['fresh',...themes.map(t=>t.choice),'word'];
+    if(!Array.isArray(rows)||rows.length!==slots.length||slots.some(slot=>!rows.some(r=>
+      r?.slot===slot&&r.count===1&&r.markers>0&&r.visibleInline===0&&
+      r.text==='本页部分内容由 AI 生成'&&r.font>=12&&r.height>=27&&r.atBottom===true&&r.painted===true)))
+      issues.push('missing, hidden or repeated page disclosure');
+  }
   const artwork=new Map();
   for(const t of themes){
     const row=report.themes?.find(r=>r.choice===t.choice);
@@ -121,6 +128,7 @@ export function checkDelivery(shared,overlay,phone,readSample){
   assert(overlay.channel==='public-release'&&overlay.manifestSha256===shared.manifest.sha256&&
     experience?.manifestSha256===shared.manifest.sha256&&experience.buildId===shared.buildId,'no same-build formal theme and startup result');
   const issues=sharedIssues(experience);
+  if(shared.versionCode>=20097&&experience.pageNotices===undefined)issues.push('missing page disclosure observations');
   if(!cold.passed)issues.push('ordinary cold start exceeds 2000 ms');
   return {buildId:shared.buildId,cold,issues,passed:issues.length===0};
 }

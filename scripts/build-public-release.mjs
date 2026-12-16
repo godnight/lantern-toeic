@@ -115,10 +115,11 @@ export async function selectPublicReleaseData({qualificationSelection}={}){
   await appendExamInputs(data,examPackages,{channel:qualification?'isolated-build-test':'public-release',approvals:ledger.assets});
   if(themeScenes!==undefined){
     if(qualification)throw Error('Theme scenes require a reviewed public selection');
-    const selected=await selectThemeScenes(root,{channel:'public-release',manifestSha256:themeScenes.manifestSha256,approvals:ledger.assets});
+    const selected=await selectThemeScenes(root,{channel:'public-release',manifestSha256:themeScenes.manifestSha256,approvals:ledger.assets,reviewSha256:themeScenes.reviewSha256});
     for(const [name,bytes] of selected.assets)addFile(data.assets,name,bytes);
     data.attributions.push(...selected.credits);
     data.themeScenes=selected.assets;
+    data.themeReview=selected.review;
   }
   if(!qualification){
     const photoIds=new Set(data.questions.filter(q=>q.part===1).map(q=>q.id));
@@ -203,7 +204,7 @@ async function writeStage(directory,data,selection,channel){
     if(!data.aiProvenance?.assets[name.slice(web.length-1)]?.image)throw Error('Missing reviewed theme image provenance: '+name);
   }
   const {buildPublicFrontend}=await import('../mobile/public-release/build.mjs');
-  const compiled=await buildPublicFrontend({root,questions:data.questions,activeQuestionIds:data.activeQuestionIds,words:data.words,wordProjection:data.wordProjection,clips:data.clips,images:data.images,attributions:data.attributions,earCatalog:data.earCatalog,dailyCourse:data.dailyCourse,compatibleCatalogs:data.compatibleCatalogs,bundledExams:data.bundledExams,aiProvenance:data.aiProvenance,...(data.themeScenes?{themeScenes:true}:{})});
+  const compiled=await buildPublicFrontend({root,questions:data.questions,activeQuestionIds:data.activeQuestionIds,words:data.words,wordProjection:data.wordProjection,clips:data.clips,images:data.images,attributions:data.attributions,earCatalog:data.earCatalog,dailyCourse:data.dailyCourse,compatibleCatalogs:data.compatibleCatalogs,bundledExams:data.bundledExams,aiProvenance:data.aiProvenance,pageNotice:channel==='public-release',...(data.themeScenes?{themeScenes:true,sceneNotice:true}:{})});
   const files=new Map();
   for(const [name,bytes] of compiled){
     if(name!=='index.html'&&!/^assets\/[A-Za-z0-9_.-]+\.(?:js|css)$/.test(name))throw Error('Unexpected compiler output: '+name);

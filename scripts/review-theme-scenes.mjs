@@ -18,6 +18,10 @@ await mkdir(dir);
 const {assets:approvals}=JSON.parse(await readFile(path.join(root,'content/formal-materials-approvals.json')));
 const scenes=await selectThemeScenes(root,{channel,manifestSha256:THEME_SCENE_DIGEST,approvals});
 const course=await selectPublicReleaseData(),data=course.data;
+// Add this isolated inventory only once, retaining the original review bytes.
+for(const name of data.themeScenes?.keys()??[])data.assets.delete(name);
+delete data.themeScenes;
+delete data.themeReview;
 const aiMetadata=await prepareAiReleaseMetadata({root,data,channel:course.channel});
 const compiled=await buildPublicFrontend({root,...data,themeScenes:true,pageNotice:device});
 const files=[];

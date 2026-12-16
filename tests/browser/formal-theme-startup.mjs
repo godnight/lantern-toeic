@@ -100,6 +100,23 @@ async function appearance(page,selector){
   });
 }
 
+// Inspect the painted footer. Presence in the DOM alone missed the first
+// 20097 sheet, where a utility selector kept the notice hidden.
+async function pageNotice(page,slot){
+  return page.evaluate(slot=>{
+    const nodes=document.querySelectorAll('#ai-page-notice');
+    const markers=[...document.querySelectorAll('.ai-origin-label')];
+    const footer=nodes[0],box=footer?.getBoundingClientRect();
+    const style=footer&&getComputedStyle(footer);
+    return {slot,count:nodes.length,markers:markers.length,
+      visibleInline:markers.filter(m=>m.getClientRects().length).length,
+      text:footer?.textContent?.trim(),font:parseFloat(style?.fontSize)||0,
+      height:box?.height||0,atBottom:!!box&&Math.abs(box.bottom-innerHeight)<1,
+      painted:!!box&&style.visibility==='visible'&&Number(style.opacity)===1&&
+        document.elementFromPoint(innerWidth/2,box.top+box.height/2)===footer};
+  },slot);
+}
+
 async function exercise(ctx,host,report){
   let page,active=false;
   const foreground=host.host.active;
@@ -136,6 +153,7 @@ async function exercise(ctx,host,report){
   };
   await open();
   report.fresh=await marks();
+  report.pageNotices?.push(await pageNotice(page,'fresh'));
   for(const {choice,token} of themes){
     await nav(page,'主题');
     const choices=page.getByRole('group',{name:'界面主题'});
@@ -149,6 +167,7 @@ async function exercise(ctx,host,report){
       picker:await appearance(page,'[data-theme-choice="'+choice+'"] .v041-theme-thumb')};
     await nav(page,'今日');
     row.today=await appearance(page,'[data-scene=todayRest]');
+    report.pageNotices?.push(await pageNotice(page,choice));
     await nav(page,'复习');
     row.review=await appearance(page,'[data-scene=reviewOverview]');
     row.beforeClose=await marks();
@@ -173,6 +192,7 @@ async function exercise(ctx,host,report){
   await tap();
   await page.locator('.phase2-word-card').waitFor();
   report.openedCard=true;
+  report.pageNotices?.push(await pageNotice(page,'word'));
   await open(true);
   await page.waitForTimeout(540);
   const point=await page.evaluate(()=>window.qaTarget());
@@ -192,6 +212,7 @@ async function exercise(ctx,host,report){
 export async function inspectFormalStage(stage,manifest,manifestSha256){
   const members=new Map(manifest.files.map(row=>[row.path,row]));
   const report={manifestSha256,themes:[],errors:[],scope:'formal-stage-chromium-synthetic-owner'};
+  if(['theme-device-qa','public-release'].includes(manifest.channel))report.pageNotices=[];
   const cache=new Map();
   const imagePins=new Map();
   function asset(url){

@@ -31,6 +31,16 @@ test('review rows do not grant distribution, even if another approved inventory 
   await assert.rejects(load({manifestSha256:'0'.repeat(64)}),/Unsupported/);
   await assert.rejects(load({channel:'isolated-build-test'}),/Unsupported/);
 });
+test('the exact selection keeps image origins distinct from proof of rights',async()=>{
+  const {themeScenes}=JSON.parse(await readFile(root+'content/public-release-selection.json'));
+  const {assets,review,audit}=await load({channel:'public-release',...themeScenes});
+  assert.equal(review.images.size,45);
+  assert.equal(review.ownerChoice,true);
+  assert.equal(audit.counts.APPROVED_EVIDENCE_MATCHED,0);
+  assert.equal(audit.counts.EVIDENCE_MISSING,assets.size);
+  await assert.rejects(load({channel:'public-release',...themeScenes,reviewSha256:'0'.repeat(64)}),/review changed/);
+  await assert.rejects(load({channel:'theme-device-qa',...themeScenes}),/release channel/);
+});
 test('selecting scenes does not opt into private logos or change the empty projection',async()=>{
   for(const themeScenes of [true,false]){
     const plugin=publicCoursePlugin(root,{questions:[],words:[],themeScenes}, {});

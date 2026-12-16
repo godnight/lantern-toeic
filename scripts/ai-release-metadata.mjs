@@ -34,10 +34,10 @@ export async function prepareAiReleaseMetadata({root,data,channel}){
   const ai={schemaVersion:1,questions:{},words:{},ears:{},exams:{},assets:{}},derivations=[],unresolved=[];
   const originalAssets=new Map(data.assets),selected=new Map(),audioByPath=new Map(audio.value.rows.map(row=>[row.path,row]));
   for(const [name,bytes]of originalAssets){
-    const originalSha256=sha(bytes),knownAudio=audioByPath.get(name),knownImage=adaptedIcon?.path===name?adaptedIcon:content.value.images.find(row=>row.path===name);
+    const originalSha256=sha(bytes),knownAudio=audioByPath.get(name),knownImage=adaptedIcon?.path===name?adaptedIcon:data.themeReview?.images.get(name)??content.value.images.find(row=>row.path===name);
     let metadata,mime;
     if(knownAudio){check(knownAudio.sha256===originalSha256&&knownAudio.bytes===bytes.length,'audio source mismatch '+name);metadata=localAigc(originalSha256);mime=name.endsWith('.wav')?'audio/wav':'audio/mpeg';}
-    if(knownImage){check(knownImage.sha256===originalSha256&&knownImage.bytes===bytes.length,'image source mismatch '+name);if(knownImage.knownAi){metadata=imageAigc(knownImage);mime='image/png';}else unresolved.push({path:name,sha256:originalSha256,reason:'generation-chain-not-resolved'});}
+    if(knownImage){check(knownImage.sha256===originalSha256&&knownImage.bytes===bytes.length,'image source mismatch '+name);if(knownImage.knownAi){metadata=imageAigc(knownImage);mime=name.endsWith('.webp')?'image/webp':'image/png';}else unresolved.push({path:name,sha256:originalSha256,reason:'generation-chain-not-resolved'});}
     if(!metadata)continue;
     const labelled=labelAiMedia(bytes,mime,metadata);data.assets.set(name,labelled.bytes);
     derivations.push({path:name,...labelled.receipt});selected.set(name,{sha256:originalSha256,mime,metadata});
@@ -53,12 +53,12 @@ export async function prepareAiReleaseMetadata({root,data,channel}){
     ai.exams[item.examId+'@'+item.version+':'+item.fingerprint]={...record(item.sha256,{text:original.text,audio:Object.values(assets).some(a=>a.audio),image:Object.values(assets).some(a=>a.image)}),assets};
   }
   data.aiProvenance=ai;
-  const receipt={schemaVersion:1,kind:'exact-ai-metadata-derivations',sourceRegistries:[audio.pin,content.pin,...(adaptedIcon?[FORMAL_ICON_ADAPTATION_DECISION,FORMAL_ICON_DESIGN_DELIVERY]:[])],derivations,unresolved,embeddedExamMedia:'original bytes and fingerprints retained; JSON export annotations are separate',c2paSignaturesRevalidated:false};
+  const receipt={schemaVersion:1,kind:'exact-ai-metadata-derivations',sourceRegistries:[audio.pin,content.pin,...(data.themeReview?[data.themeReview.pin]:[]),...(adaptedIcon?[FORMAL_ICON_ADAPTATION_DECISION,FORMAL_ICON_DESIGN_DELIVERY]:[])],derivations,unresolved,embeddedExamMedia:'original bytes and fingerprints retained; JSON export annotations are separate',c2paSignaturesRevalidated:false};
   data.aiMetadata=receipt;return receipt;
 }
 
 export function validateAiDerivations(value,files){
   check(value?.schemaVersion===1&&value.kind==='exact-ai-metadata-derivations'&&Array.isArray(value.derivations)&&Array.isArray(value.unresolved)&&value.c2paSignaturesRevalidated===false,'receipt');const seen=new Set();
-  for(const row of value.derivations){check(!seen.has(row.path),'duplicate derived path');seen.add(row.path);const member=files.find(f=>f.path===row.path);check(member&&member.sha256===row.sha256&&member.bytes===row.bytes&&/^[a-f0-9]{64}$/.test(row.originalSha256)&&Number.isSafeInteger(row.originalBytes)&&row.originalBytes>0,'derived member');validateAigc(row.metadata);check(row.mime==='image/png'?/^[a-f0-9]{64}$/.test(row.invariants.nonXmpChunksSha256)&&row.invariants.c2paChunksPreserved===true&&row.invariants.c2paSignatureRevalidated===false:row.mime==='audio/mpeg'?/^[a-f0-9]{64}$/.test(row.invariants.mpegPayloadSha256):row.mime==='audio/wav'&&/^[a-f0-9]{64}$/.test(row.invariants.nonAigcChunksSha256),'preservation invariant');}
+  for(const row of value.derivations){check(!seen.has(row.path),'duplicate derived path');seen.add(row.path);const member=files.find(f=>f.path===row.path);check(member&&member.sha256===row.sha256&&member.bytes===row.bytes&&/^[a-f0-9]{64}$/.test(row.originalSha256)&&Number.isSafeInteger(row.originalBytes)&&row.originalBytes>0,'derived member');validateAigc(row.metadata);check(row.mime==='image/webp'?row.path.startsWith(web+'/')&&row.path.endsWith('.webp')&&/^[a-f0-9]{64}$/.test(row.invariants?.nonXmpChunksSha256):row.mime==='image/png'?/^[a-f0-9]{64}$/.test(row.invariants.nonXmpChunksSha256)&&row.invariants.c2paChunksPreserved===true&&row.invariants.c2paSignatureRevalidated===false:row.mime==='audio/mpeg'?/^[a-f0-9]{64}$/.test(row.invariants.mpegPayloadSha256):row.mime==='audio/wav'&&/^[a-f0-9]{64}$/.test(row.invariants.nonAigcChunksSha256),'preservation invariant');}
   return value;
 }

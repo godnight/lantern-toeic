@@ -19,6 +19,8 @@ function observations(){
   return {
     scope:'formal-stage-chromium-synthetic-owner',buildId:identity.buildId,manifestSha256,errors:[],
     fresh:marks('制定单词计划'),existing:marks('开始背词'),openedCard:true,covered:[],afterCover:[],unblocked:true,unblockedAction:'开始背词',
+    pageNotices:['fresh',...themes.map(t=>t.choice),'word'].map(slot=>({slot,count:1,markers:2,
+      visibleInline:0,text:'本页部分内容由 AI 生成',font:12,height:27,atBottom:true,painted:true})),
     themes:themes.map(({choice,token,color,today,review})=>{
       function appearance(pair,slot){
         const common={body:token,html:token,host:choice,color,visible:true};
@@ -57,6 +59,14 @@ test('six choices include four distinct picture themes, plus day/night reset',()
   assert.deepEqual(themes.map(t=>t.choice).sort(),['crystal','hollow','paper','silk','whale-bay','whale-moon']);
   assert.equal(themes.filter(t=>t.today).length,4);
   assert.deepEqual(sharedIssues(observations()),[]);
+});
+test('disclosure must be single, actually visible and anchored across all themes and the word card',()=>{
+  for(const bad of [{painted:false},{count:2},{visibleInline:1},{height:0},{atBottom:false},{slot:'fresh'},{text:''}]){
+    const f=fixture();Object.assign(f.overlay.experience.pageNotices[2],bad);
+    assert.equal(f.check().passed,false);
+  }
+  const f=fixture();delete f.overlay.experience.pageNotices;
+  assert.equal(f.check().passed,false);
 });
 test('20096 regression: saved palettes and available neutral frames cannot replace illustrations',()=>{
   const r=observations();

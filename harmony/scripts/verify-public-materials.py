@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 
 
 SHA256 = re.compile(r'[0-9a-f]{64}')
+AIGC_FIELDS = ('Label', 'ContentProducer', 'ProduceID', 'ReservedCode1', 'ContentPropagator', 'PropagateID', 'ReservedCode2')
 MAX_MANIFEST = 16 * 1024**2
 MAX_ENTRIES = 65535
 MAX_HAP = 2 * 1024**3
@@ -156,25 +157,84 @@ def read_manifest(path, pin, allow_test):
                 or not isinstance(receipt.get('derivations'), list) or not isinstance(receipt.get('unresolved'), list)):
             raise ValueError('invalid AI derivation receipt')
         for row in receipt['derivations']:
-            if (not isinstance(row, dict) or row.get('path') in derivatives
+            if (not isinstance(row, dict) or not isinstance(row.get('path'), str) or row['path'] in derivatives
                     or expected.get(row.get('path')) != {k: row.get(k) for k in ('path', 'bytes', 'sha256')}
-                    or not SHA256.fullmatch(row.get('originalSha256', '')) or type(row.get('originalBytes')) is not int
-                    or row['originalBytes'] <= 0 or row.get('mime') not in ('image/png', 'audio/mpeg', 'audio/wav')):
+                    or not isinstance(row.get('originalSha256'), str) or not SHA256.fullmatch(row['originalSha256'])
+                    or type(row.get('originalBytes')) is not int or row['originalBytes'] <= 0
+                    or row.get('mime') not in ('image/png', 'image/webp', 'audio/mpeg', 'audio/wav')):
                 raise ValueError('invalid AI derived member')
+            if row['mime'] == 'image/webp' and not (row['path'].startswith('resources/rawfile/web/')
+                                                    and row['path'].endswith('.webp')):
+                raise ValueError('invalid WebP derivation path')
             aigc = row.get('metadata')
-            fields = ('Label', 'ContentProducer', 'ProduceID', 'ReservedCode1', 'ContentPropagator', 'PropagateID', 'ReservedCode2')
-            if (not isinstance(aigc, dict) or set(aigc) != set(fields) or aigc['Label'] != '1'
-                    or any(not isinstance(aigc[k], str) or len(aigc[k]) > 2048 or any(ord(c) < 32 for c in aigc[k]) for k in fields)
+            if (not isinstance(aigc, dict) or set(aigc) != set(AIGC_FIELDS) or aigc['Label'] != '1'
+                    or any(not isinstance(aigc[k], str) or len(aigc[k]) > 2048 or any(ord(c) < 32 for c in aigc[k]) for k in AIGC_FIELDS)
                     or any(not aigc[k] for k in ('ContentProducer', 'ProduceID', 'ContentPropagator', 'PropagateID'))):
                 raise ValueError('invalid AIGC fields')
             derivatives[row['path']] = row
     return channel, expected, material_review(manifest, expected), derivatives
 
 
+def webp_chunk(data, at, name):
+    if at + 8 > len(data) or data[at:at+4] != name:
+        raise ValueError('missing or unexpected WebP chunk')
+    size = int.from_bytes(data[at+4:at+8], 'little')
+    end = at + 8 + size
+    padded = end + (size & 1)
+    if padded > len(data) or (size & 1 and data[end] != 0):
+        raise ValueError('truncated or incorrectly padded WebP chunk')
+    return data[at+8:end], padded
+
+
+def webp_xmp(metadata):
+    # The single VP8 source has no pre-existing XMP. Require the entire new
+    # packet, including field order and escaping, so no extra labels can hide.
+    if not isinstance(metadata, dict) or set(metadata) != set(AIGC_FIELDS):
+        raise ValueError('invalid WebP AIGC fields')
+    value = json.dumps({k: metadata[k] for k in AIGC_FIELDS}, ensure_ascii=False, separators=(',', ':'))
+    escaped = (value.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+               .replace('"', '&quot;').replace("'", '&apos;'))
+    return ('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+            '<rdf:Description rdf:about="" xmlns:TC260="http://www.tc260.org.cn/ns/AIGC/1.0/" TC260:AIGC="'
+            + escaped + '"/></rdf:RDF></x:xmpmeta>').encode('utf-8')
+
+
+def verify_labelled_webp(data, row):
+    if data[:4] != b'RIFF' or data[8:12] != b'WEBP' or int.from_bytes(data[4:8], 'little') + 8 != len(data):
+        raise ValueError('invalid labelled WebP')
+    view = memoryview(data)
+    canvas, start = webp_chunk(view, 12, b'VP8X')
+    frame, end = webp_chunk(view, start, b'VP8 ')
+    xmp, final = webp_chunk(view, end, b'XMP ')
+    if final != len(data):
+        raise ValueError('unexpected bytes after WebP XMP')
+    if len(frame) <= 10 or frame[0] & 1 or frame[3:6] != b'\x9d\x01\x2a':
+        raise ValueError('invalid WebP VP8 key frame')
+    width = int.from_bytes(frame[6:8], 'little')
+    height = int.from_bytes(frame[8:10], 'little')
+    if (not 0 < width <= 0x3fff or not 0 < height <= 0x3fff
+            or len(canvas) != 10 or canvas[:4] != b'\x04\0\0\0'
+            or int.from_bytes(canvas[4:7], 'little') != width - 1
+            or int.from_bytes(canvas[7:10], 'little') != height - 1):
+        raise ValueError('invalid WebP canvas or dimensions')
+    if xmp != webp_xmp(row.get('metadata')):
+        raise ValueError('WebP XMP AIGC metadata differs')
+    # Hash the original VP8 chunk (including its header and padding) and
+    # reconstruct the simple RIFF container without copying the frame.
+    chunk = view[start:end]
+    original = hashlib.sha256(b'RIFF' + (4 + len(chunk)).to_bytes(4, 'little') + b'WEBP')
+    original.update(chunk)
+    if (row['invariants'] != {'nonXmpChunksSha256': hashlib.sha256(chunk).hexdigest()}
+            or row.get('originalBytes') != len(chunk) + 12 or row.get('originalSha256') != original.hexdigest()):
+        raise ValueError('WebP payload invariant differs')
+
+
 def verify_derivative(data, row):
     """Check the current payload against the separately pinned transformation receipt."""
     invariant = row.get('invariants')
     if not isinstance(invariant, dict): raise ValueError('missing payload preservation invariant')
+    if row['mime'] == 'image/webp':
+        return verify_labelled_webp(data, row)
     labels = []
     if row['mime'] == 'audio/mpeg':
         if len(data) < 10 or data[:3] != b'ID3' or data[3] not in (3, 4) or data[4:6] != b'\0\0' or any(b > 127 for b in data[6:10]):
