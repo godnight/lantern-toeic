@@ -10,7 +10,7 @@ function verifyBuildCapabilities(projectRoot) {
   const manifestPath = path.join(projectRoot, 'entry/src/main/resources/rawfile/web/bundle-manifest.json');
   if (!fs.existsSync(manifestPath)) return {channel:'no-web-input'};
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  if (!['public-release', 'isolated-build-test', 'audition-only'].includes(manifest.channel)) return {channel:'private'};
+  if (!['public-release', 'theme-device-qa', 'isolated-build-test', 'audition-only'].includes(manifest.channel)) return {channel:'private'};
   const actual = fs.readFileSync(path.join(projectRoot, NATIVE_CAPABILITIES_PATH), 'utf8');
   if (actual !== FORMAL_NATIVE_CAPABILITIES_SOURCE) throw Error('Formal Harmony native capabilities missing or mismatched');
   return {channel:manifest.channel, onlineLearningAssistant:false};

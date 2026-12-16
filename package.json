@@ -1,6 +1,6 @@
 {
   "name": "lantern-toeic",
-  "version": "0.4.25",
+  "version": "0.4.26",
   "private": true,
   "engines": {
     "node": ">=22.13.0"
@@ -10,6 +10,7 @@
     "dev": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vite",
     "build": "node scripts/build-hosted-web.mjs",
     "build:public-release": "node scripts/build-public-release.mjs",
+    "check:release-experience": "node scripts/check-release-experience.mjs",
     "start": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext start",
     "test": "npm run check:version && npm run validate:content && npm run test:study && npm run build && node --test tests/*.test.mjs",
     "check:version": "node scripts/check-version-consistency.mjs",

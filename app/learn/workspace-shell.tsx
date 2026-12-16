@@ -60,7 +60,7 @@ export function WorkspaceShell({nav,theme,reviewCount,onNavigate,onSearch,
  const choose=(action:()=>void)=>{if(!wide){closeDrawer();}action();};
  const backdrop=workspaceSceneBackdrop(theme,nav,discoveryFeedActive);
  const sceneStyle=backdrop?({'--page-scene':backdrop.background,'--page-scene-mobile':backdrop.mobileBackground} as CSSProperties):undefined;
- return <div className={`lantern-workspace v040-workspace-shell${focused?' workspace-focused':''}${subpage?' v040-workspace-subpage':''}${discoveryFeedActive?' workspace-discovery-feed':''}`} data-drawer-open={drawerOpen} data-v040-view={nav} data-scene-background={backdrop?.id} style={sceneStyle}>
+ return <div className={`lantern-workspace v040-workspace-shell${focused?' workspace-focused':''}${subpage?' v040-workspace-subpage':''}${discoveryFeedActive?' workspace-discovery-feed':''}`} data-drawer-open={drawerOpen} data-v040-view={nav} data-scene-background={backdrop?.id} data-selected-scene={PUBLIC_COURSE_EDITION?.hasThemeScenes?backdrop?.id:undefined} style={sceneStyle}>
   <a className="workspace-skip" href="#workspace-main">跳到学习内容</a>
 
   {drawerOpen&&!wide&&!focused&&<div className="workspace-drawer-backdrop" aria-hidden="true" onClick={()=>{closeDrawer();}}/>}

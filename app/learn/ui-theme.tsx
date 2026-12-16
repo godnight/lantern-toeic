@@ -8,6 +8,8 @@ import {UI_THEME_ORDER} from '@/lib/ui-theme';
 import {ASSETS,sceneAsset,foregroundSceneAsset} from './theme-art';
 import {INCLUDE_THEME_ART,PUBLIC_COURSE_EDITION} from '@/lib/public-course-edition';
 
+const sceneArtEnabled=INCLUDE_THEME_ART||PUBLIC_COURSE_EDITION?.hasThemeScenes===true;
+
 export type ThemeMotifProps = {theme:Theme};
 export type ThemeBrandMarkProps = {size?:number;className?:string};
 
@@ -28,7 +30,7 @@ const LEGACY_SCENE:Record<LegacySceneKind,ThemeSceneKind>={home:'todayHero','blu
 const PAGE_SCENE:Readonly<Record<string,ThemeSceneKind>>={today:'todayHero',vocabulary:'vocabularyOverview',review:'reviewOverview',progress:'progressOverview',train:'practiceOverview',resources:'resourceLibrary',profile:'resourceLibrary',themes:'resourceLibrary',about:'resourceLibrary',settings:'resourceLibrary'};
 /** Backgrounds retain the existing page-purpose map independently of foreground art. */
 export function workspaceSceneBackdrop(theme:Theme,nav:string,discoveryFeedActive=false):{id:string;background:string;mobileBackground:string}|null{
-  if(!INCLUDE_THEME_ART||nav==='resources'&&discoveryFeedActive)return null;
+  if(!sceneArtEnabled||nav==='resources'&&discoveryFeedActive)return null;
   const slot=PAGE_SCENE[nav]??(theme==='whale-bay'||theme==='whale-moon'?'resourceLibrary':null);
   if(!slot)return null;
   const asset=sceneAsset(theme,slot);if(!asset)return null;
@@ -40,7 +42,7 @@ export function workspaceSceneBackdrop(theme:Theme,nav:string,discoveryFeedActiv
 /** The page decides which slot exists; every theme keeps the same image frame. */
 export function ThemeScene({theme,scene='todayHero',caption,className='',loading}:ThemeSceneProps){
   const slot=scene in LEGACY_SCENE?LEGACY_SCENE[scene as LegacySceneKind]:scene as ThemeSceneKind;
-  const asset=INCLUDE_THEME_ART?foregroundSceneAsset(theme,slot):null;
+  const asset=sceneArtEnabled?foregroundSceneAsset(theme,slot):null;
   // A new asset selection starts a fresh load, even when returning to a prior
   // asset. The generation also rejects errors from an earlier, detached image.
   const selectedId=asset?.id??`neutral-${theme}`;
@@ -71,7 +73,7 @@ export function ThemeChooser({theme,onChange,disabled=false}:ThemeChooserProps){
   return <div className="ui-theme-chooser v041-theme-chooser" role="group" aria-label="界面主题">
     {UI_THEME_ORDER.map(candidate=>{
       const selected=theme===candidate;
-      const art=!INCLUDE_THEME_ART?null:candidate==='hollow'?ASSETS['hollow-home']:candidate==='silk'?ASSETS['silk-home']:candidate==='whale-bay'||candidate==='whale-moon'?ASSETS[candidate+'-home']:null;
+      const art=!sceneArtEnabled?null:candidate==='hollow'?ASSETS['hollow-home']:candidate==='silk'?ASSETS['silk-home']:candidate==='whale-bay'||candidate==='whale-moon'?ASSETS[candidate+'-home']:null;
       return <button key={candidate} type="button" className="ui-theme-card v041-theme-option"
         data-theme-choice={candidate} aria-pressed={selected} disabled={disabled}
         aria-label={`${NAMES[candidate]}${selected?'，正在使用':''}`}

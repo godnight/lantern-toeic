@@ -15,7 +15,7 @@ function readFile(root,relative){const file=path.join(root,relative),stat=fs.lst
 function formalIconTaskEnabled(root){
   const name='entry/src/main/resources/rawfile/web/bundle-manifest.json';
   if(!fs.existsSync(path.join(root,name)))return false;
-  const manifest=JSON.parse(readFile(root,name));if(manifest.channel!=='public-release')return false;
+  const manifest=JSON.parse(readFile(root,name));if(!['public-release','theme-device-qa'].includes(manifest.channel))return false;
   const review=manifest.materialReview?.branding,decision=review?.decision;
   check(decision?.path==='docs/reviews/branding-20261210/size-adaptation.json'&&decision.sha256==='56d780bd52255119ca2539ad7e48efe56ab0da9e2c0bd72147949fd210e24f11','missing exact icon decision');
   const rows=manifest.aiMetadata?.derivations?.filter(row=>row.path===PATH)??[];

@@ -1,0 +1,231 @@
+{
+  "schemaVersion": 1,
+  "sceneMapSha256": "62e94ddeb9c677b6bf1db07c3fa013537c6afdfaefe70bac6d7e6aa05e023b7a",
+  "images": [
+    {
+      "url": "/design-r1/hollow-home.webp",
+      "bytes": 192446,
+      "sha256": "d18ffa57e5ff889775ee7d66599cbd48c8d80a4c72869d895243c5ee6e8da206"
+    },
+    {
+      "url": "/design-r1/hollow-lake.webp",
+      "bytes": 219218,
+      "sha256": "de5f3a8f0ed4d61138e2f674649a21c56bddcaffa82edfdc96120465d96b3e30"
+    },
+    {
+      "url": "/design-r1/hollow-rain.webp",
+      "bytes": 319010,
+      "sha256": "f84697b6fb6c21d0389455c7ace0fdca1e4ff5024fbc753da154961739b3e445"
+    },
+    {
+      "url": "/design-r1/hollow-station.webp",
+      "bytes": 255670,
+      "sha256": "8d8dfaf154dc7691853c9eacd94ec498fce6f7b3ddf79954c4a5ba2d24221a86"
+    },
+    {
+      "url": "/design-r1/silk-calm.webp",
+      "bytes": 409922,
+      "sha256": "7d7213a010b56daec417afa942a66f2245b3da7435e5cdf8cfd8336c2d5d5689"
+    },
+    {
+      "url": "/design-r1/silk-forest.webp",
+      "bytes": 434074,
+      "sha256": "a2e4ac0336e1b722f5b0eede4403b88a68f9e75480b5cf34b67e7b195e618ff3"
+    },
+    {
+      "url": "/design-r1/silk-home.webp",
+      "bytes": 230388,
+      "sha256": "6b52e2da7ee26f8e6722a596040e96e28df08e52da1ef40513b165bbe2b6b7df"
+    },
+    {
+      "url": "/design-r1/silk-library.webp",
+      "bytes": 266286,
+      "sha256": "0a87b2c3e1e157cc6d6a69e192803c65c91f9d0fde861a170f9a1b048aea1e46"
+    },
+    {
+      "url": "/images/lantern-crimson-bell-tower.webp",
+      "bytes": 399204,
+      "sha256": "5b45e8a4bf6b45a245a9c58817abe9b84f91393385710f00b6639184ff35854f"
+    },
+    {
+      "url": "/images/maps/crystal-peak.webp",
+      "bytes": 217950,
+      "sha256": "684bfbb2ba3738fe1cb8123225b44c59d53fe639f599f96190ca209a5ff29399"
+    },
+    {
+      "url": "/images/maps/greenpath-mobile.webp",
+      "bytes": 129912,
+      "sha256": "54a6a456b6fba776ed988bf0fbe42fde50f1806030c0ac9a3833b7ade83483fc"
+    },
+    {
+      "url": "/images/maps/greenpath.webp",
+      "bytes": 309740,
+      "sha256": "98b7b3ae511736c1bd00c179c144f5f54a5a0d2537e25d83d5eeccb9289fa521"
+    },
+    {
+      "url": "/images/maps/greymoor-mobile.webp",
+      "bytes": 75918,
+      "sha256": "ce41b26fdc4d17655a06e67f20522fb77135f45634de57e3b588df4b868dc18f"
+    },
+    {
+      "url": "/images/maps/greymoor.webp",
+      "bytes": 174486,
+      "sha256": "f5e6e995b2a15deef55b2e9b469fe62e0ea3700eca3d755ac2903dd26e8bce1e"
+    },
+    {
+      "url": "/images/maps/white-palace.webp",
+      "bytes": 249546,
+      "sha256": "07ee0b986863eb310a53dfd0d178d11b4c720082493204950655ec7efbecfc0e"
+    },
+    {
+      "url": "/images/themes-v3/snowy-ridge-wide.webp",
+      "bytes": 204534,
+      "sha256": "af4d8e6d658c8609dd85beb110823796ab26e5609e3570c782d1beb22c6abdec"
+    },
+    {
+      "url": "/images/whale-character-scenes-20261122/bay-01-today.webp",
+      "bytes": 393270,
+      "sha256": "d462ac2abdc14e7434a894597826ff19451206ce3ddecb9462e6fdc20cfe75db"
+    },
+    {
+      "url": "/images/whale-character-scenes-20261122/bay-02-vocabulary.webp",
+      "bytes": 412988,
+      "sha256": "3ebe41d02e18eecb2f1db818aa84a79fecd8756833755ce2864d7b0afbebf320"
+    },
+    {
+      "url": "/images/whale-character-scenes-20261122/bay-03-practice.webp",
+      "bytes": 399222,
+      "sha256": "e20f6f5b8dadac094fbc0cc733dad114edbaacb89d005b77569c8cb5e0e46310"
+    },
+    {
+      "url": "/images/whale-character-scenes-20261122/bay-04-review.webp",
+      "bytes": 402348,
+      "sha256": "efc78445263087b69db40664a52738a7b6883b49a7a546ea44d68d344a0177c9"
+    },
+    {
+      "url": "/images/whale-character-scenes-20261122/bay-05-progress.webp",
+      "bytes": 434386,
+      "sha256": "0ceb58a8bb74e4f685b167bfadb5d69a40fae5fe5e8b73b430c99c18193a7577"
+    },
+    {
+      "url": "/images/whale-character-scenes-20261122/bay-06-discover.webp",
+      "bytes": 407638,
+      "sha256": "91c8f8c4213b49b01712aa1dc3302a44fca36c5b95b6e56cbd1fc57f884461e5"
+    },
+    {
+      "url": "/images/whale-character-scenes-20261122/moon-01-today.webp",
+      "bytes": 409524,
+      "sha256": "7f078a7a1fbcb3a2fdfad8c00c9048b022ec16d358d16dd9a16b59cf27b3cd59"
+    },
+    {
+      "url": "/images/whale-character-scenes-20261122/moon-02-vocabulary.webp",
+      "bytes": 403026,
+      "sha256": "b2f0ad44259c64ac129337dcb0f97fd939f916fa2c880312431f08ce95b7dba8"
+    },
+    {
+      "url": "/images/whale-character-scenes-20261122/moon-03-practice.webp",
+      "bytes": 377012,
+      "sha256": "af125c0bc18ca292924ccbae6ee2c0aabbcf7bfdd6db8838b3baeda520aac796"
+    },
+    {
+      "url": "/images/whale-character-scenes-20261122/moon-04-review.webp",
+      "bytes": 406664,
+      "sha256": "e3a8cc485344f936e64a07e14482701df68eead18945e6cc423a6b418367bdf5"
+    },
+    {
+      "url": "/images/whale-character-scenes-20261122/moon-05-progress.webp",
+      "bytes": 415356,
+      "sha256": "6b03a7cc34dd2341b62ebf69f2beb5222d48ed781e74e6951c1c778a1a730abb"
+    },
+    {
+      "url": "/images/whale-character-scenes-20261122/moon-06-discover.webp",
+      "bytes": 467190,
+      "sha256": "584ffe3f55aa2779aa22aba5322519f30a4fe1e3f881efb2e7081bb949eb2e40"
+    },
+    {
+      "url": "/images/whale-scenes-20261115/bay-practice-dawn-pier.webp",
+      "bytes": 310288,
+      "sha256": "7f56c9818bc0276c81d463c0de8182daf8b079eafd787daf17189d5cb671676d"
+    },
+    {
+      "url": "/images/whale-scenes-20261115/bay-progress-cliff.webp",
+      "bytes": 368192,
+      "sha256": "0680893ac6e7fd2b419bfb201680c9d82d636522f9fecee036ccd2e2b2cd0ca9"
+    },
+    {
+      "url": "/images/whale-scenes-20261115/bay-resource-bookshop.webp",
+      "bytes": 301670,
+      "sha256": "79a4db7af6cc4f3f9dfb9118f4081f40655420574dc876bec41911ef1f28d945"
+    },
+    {
+      "url": "/images/whale-scenes-20261115/bay-review-tide-garden.webp",
+      "bytes": 273888,
+      "sha256": "287c739ce636bd60c301f8f6688101aa497ad2815aebd0923b2521141eb4f6e7"
+    },
+    {
+      "url": "/images/whale-scenes-20261115/bay-word-lighthouse.webp",
+      "bytes": 279286,
+      "sha256": "9647e4ed853916a78f8bb5cc57fa8db287a15a7ffb69adf9cb806edfd736a34d"
+    },
+    {
+      "url": "/images/whale-scenes-20261115/moon-practice-reef.webp",
+      "bytes": 245884,
+      "sha256": "7809bc4dfbdd52ca2bfe5772a7206d4dc2405b84630f2fe7d6fb6108dd58cee4"
+    },
+    {
+      "url": "/images/whale-scenes-20261115/moon-progress-star-observatory.webp",
+      "bytes": 227528,
+      "sha256": "3c83429e466171229a0f649581044183fd9292f9441c302b1376c1e85d18c784"
+    },
+    {
+      "url": "/images/whale-scenes-20261115/moon-resource-bookshop.webp",
+      "bytes": 340562,
+      "sha256": "6425cd2b0a7268bea2a3f5563c455935d761ea102e25f57e88b848859418947e"
+    },
+    {
+      "url": "/images/whale-scenes-20261115/moon-review-moonlit-cove.webp",
+      "bytes": 198792,
+      "sha256": "2ef4d6d0a9685b8f623a73051096b2304ca3e3dc7a8b2a7f131001bc92c3b0ef"
+    },
+    {
+      "url": "/images/whale-scenes-20261115/moon-word-gallery.webp",
+      "bytes": 205710,
+      "sha256": "7c3c74050ae4906a79bb3b3a42bf92cbd05bcfc82885e443bd3145d96dd62abb"
+    },
+    {
+      "url": "/images/whale-themes/whale-bay-home.webp",
+      "bytes": 288772,
+      "sha256": "00645224c373ce59d532a8a97cd20a4e34098c5b10e1fc9c9cdd2c7caea50fe4"
+    },
+    {
+      "url": "/images/whale-themes/whale-bay-study.webp",
+      "bytes": 193098,
+      "sha256": "b394437949058e67943f0ed8bb24a19c99c86dc16dfaf7f4a94a4c5f5e5c18d6"
+    },
+    {
+      "url": "/images/whale-themes/whale-moon-home.webp",
+      "bytes": 279176,
+      "sha256": "8c8f9328c4f13df1b88b54342a987bbcb33bd1d567ed06492c34b1ecc53518e1"
+    },
+    {
+      "url": "/images/whale-themes/whale-moon-study.webp",
+      "bytes": 168754,
+      "sha256": "fa7f0316231c3a1be8febdc6529186de4e6edfd5461f8630fa5862d4513d30cd"
+    },
+    {
+      "url": "/phase2-theme/dirtmouth-hd-1x.webp",
+      "bytes": 43980,
+      "sha256": "f70e09ee7536171013255442368b524f1cb9f152453bc03d80d6a02082d13ffd"
+    },
+    {
+      "url": "/phase2-theme/dirtmouth-hd-2x.webp",
+      "bytes": 125804,
+      "sha256": "4720630cad3fc7dd89210fcadb1f7305b2b1ea1905b8c94d6ca500a2c4ef488e"
+    },
+    {
+      "url": "/phase2-theme/dirtmouth-hd-3x.webp",
+      "bytes": 205676,
+      "sha256": "fb6cdd64989e20826f884ecdc689e7e63be8060dd527f4d0a066dfa3fe710a7b"
+    }
+  ]
+}

@@ -135,8 +135,8 @@ export function publicCoursePlugin(root,input,identity,pack=false){
   const projected=new Map([
     ['lib/build-capabilities',{ONLINE_LEARNING_ASSISTANT_ENABLED:FORMAL_HARMONY_CAPABILITIES.onlineLearningAssistant}],
     ['content/exam-remedy/internal-reading-grants.json',{default:[]}],
-    ['lib/public-course-edition',{INCLUDE_THEME_ART:false,PUBLIC_COURSE_EDITION:{wordCount:input.words.length,attributions:input.attributions,hasLoginBrand:input.brand,hasCompleteVocabularyPlans:hasCompleteVocabularyPlans(input.wordProjection),hasDiscoveryContent}}],
-    ['app/learn/theme-art',{ASSETS:{}}],
+    ['lib/public-course-edition',{INCLUDE_THEME_ART:false,PUBLIC_COURSE_EDITION:{wordCount:input.words.length,attributions:input.attributions,hasLoginBrand:input.brand,...(input.themeScenes?{hasThemeScenes:true}:{}),hasCompleteVocabularyPlans:hasCompleteVocabularyPlans(input.wordProjection),hasDiscoveryContent}}],
+    ...(!input.themeScenes?[['app/learn/theme-art',{ASSETS:{}}]]:[]),
     ['public/build-identity.json',{default:identity}],
     ['public/audio/ear-listening/catalog.json',{default:input.earCatalog}],
     ['lib/capacity-daily-input',{CAPACITY_DAILY_INPUT:input.dailyCourse}],
@@ -217,9 +217,9 @@ export function publicCoursePlugin(root,input,identity,pack=false){
   }};
 }
 
-export async function buildPublicFrontend({root,questions,words,wordProjection,clips=[],images=[],attributions=[],earCatalog={schemaVersion:1,playlists:[]},dailyCourse={reading:null,listening:null,tracks:[]},compatibleCatalogs=[],activeQuestionIds,bundledExams=[],aiProvenance}){
+export async function buildPublicFrontend({root,questions,words,wordProjection,clips=[],images=[],attributions=[],earCatalog={schemaVersion:1,playlists:[]},dailyCourse={reading:null,listening:null,tracks:[]},compatibleCatalogs=[],activeQuestionIds,bundledExams=[],aiProvenance,themeScenes=false,pageNotice=false}){
   root=path.resolve(root);
-  const input={...projectPublicCourse(questions,words,clips,images,dailyCourse,activeQuestionIds,wordProjection),wordProjection,attributions,earCatalog,dailyCourse,compatibleCatalogs,activeQuestionIds,bundledExams,...(aiProvenance?{aiProvenance}:{})};
+  const input={...projectPublicCourse(questions,words,clips,images,dailyCourse,activeQuestionIds,wordProjection),wordProjection,attributions,earCatalog,dailyCourse,compatibleCatalogs,activeQuestionIds,bundledExams,themeScenes,...(aiProvenance?{aiProvenance}:{})};
   const {app}=JSON.parse(await readFile(path.join(root,'harmony/AppScope/app.json5'),'utf8'));
   const marker='LAN_PUBLIC_PRODUCT_BUILD_FINGERPRINT';
   const identity={buildId:marker,versionName:app.versionName,versionCode:app.versionCode};
@@ -238,9 +238,9 @@ export async function buildPublicFrontend({root,questions,words,wordProjection,c
   const candidates=ownSources.filter(name=>/\.tsx$/.test(name)).map(name=>'@source "'+forward(path.resolve(root,name))+'";');
   const css=await postcss([tailwind({base:root,optimize:{minify:true}})]).process(
     ['@import "tailwindcss" source(none);','@import "tw-animate-css";',...candidates,files.get('assets/course.css').toString()].join('\n'),{from:path.join(root,'public-product.css')});
-  files.set('assets/course.css',Buffer.from(css.css));
+  files.set('assets/course.css',Buffer.from(css.css+(pageNotice?await readFile(path.join(root,'mobile/public-release/page-notice.css'),'utf8'):'')));
   const digest=createHash('sha256').update(files.get('assets/course.js')).update(files.get('assets/course.css')).digest('hex');
   files.set('assets/course.js',Buffer.from(files.get('assets/course.js').toString().replace(marker,'public-'+app.versionCode+'-'+digest.slice(0,16))));
-  files.set('index.html',Buffer.from(withLaunchScreen('<!doctype html><html lang="zh-CN" data-ui-theme="day" style="background-color:var(--ui-canvas,#f5f5f5);color-scheme:light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>微光英语</title><link rel="stylesheet" href="./assets/course.css"></head><body data-ui-theme="day"><div id="root"></div><script defer src="./assets/course.js"></script></body></html>')));
+  files.set('index.html',Buffer.from(withLaunchScreen('<!doctype html><html lang="zh-CN" data-ui-theme="day" style="background-color:var(--ui-canvas,#f5f5f5);color-scheme:light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>微光英语</title><link rel="stylesheet" href="./assets/course.css"></head><body data-ui-theme="day"><div id="root"></div>'+(pageNotice?'<footer id="ai-page-notice">本页部分内容由 AI 生成</footer>':'')+'<script defer src="./assets/course.js"></script></body></html>')));
   return files;
 }

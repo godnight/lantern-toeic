@@ -23,6 +23,7 @@ async function stageBuilderFixture(){
   const selectionSeams=`
     const packages=${JSON.stringify(packages)};
     export const createSourceReader=async()=>({});
+    export const selectThemeScenes=async()=>{throw Error('Unexpected theme selection in exam fixture');};
     export const selectPublicInputs=async()=>({questions:[{id:'synthetic-p5',part:5}],words:[],clips:[],images:[],assets:new Map(),attributions:[]});
     export const selectEarListeningInputs=async()=>({catalog:{schemaVersion:1,playlists:[]},assets:new Map(),attributions:[]});
     export const selectCapacityDailyInputs=async()=>({input:{reading:null,listening:null,tracks:[]},questions:[],assets:new Map(),attributions:[]});
@@ -35,7 +36,7 @@ async function stageBuilderFixture(){
   `;
   const compilerSeam=`export const calls=[];export async function buildPublicFrontend(input){calls.push(input);return new Map([['index.html',Buffer.from('<!doctype html>')],['assets/fixture.js',Buffer.from('/* isolated compiler boundary */')]]);}`;
   const bundle=await build({stdin:{contents:"export {buildPublicReleaseStage,verifyPublicStage} from './scripts/build-public-release.mjs';export {calls} from 'test:compiler';",resolveDir:root,loader:'js'},
-    bundle:true,platform:'node',format:'esm',write:false,define:{'import.meta.url':JSON.stringify(pathToFileURL(path.join(root,'scripts/build-public-release.mjs')).href)},
+    bundle:true,platform:'node',format:'esm',write:false,external:['../tests/browser/formal-theme-startup.mjs'],define:{'import.meta.url':JSON.stringify(pathToFileURL(path.join(root,'scripts/build-public-release.mjs')).href)},
     plugins:[{name:'isolated-builder-boundaries',setup(b){
       b.onResolve({filter:/^(?:\.\/select-|\.\/read-|\.\/public-materials-preflight\.mjs|\.\/public-vocabulary-inputs\.mjs)/},()=>({path:'selectors',namespace:'test'}));
       b.onResolve({filter:/^(?:test:compiler|\.\.\/mobile\/public-release\/build\.mjs)$/},()=>({path:'compiler',namespace:'test'}));

@@ -10,7 +10,7 @@
 .v040-today .v045-today-task .v045-today-action:focus-visible{outline:2px solid var(--ring);outline-offset:3px;border-radius:4px}
 .v040-today .v045-today-task .v045-today-action:active:not(:disabled){background:var(--ui-selection);border-radius:4px}
 .v040-today .v045-today-task .v045-today-action:disabled{opacity:.5;cursor:default}
-body[data-ui-theme] .v040-workspace-shell::before{background-image:none!important;background-color:var(--ui-canvas)!important}
+body[data-ui-theme] .v040-workspace-shell:not([data-selected-scene])::before{background-image:none!important;background-color:var(--ui-canvas)!important}
 body[data-ui-theme] .v040-today .v041-today-scene{margin:0 0 24px}
 body[data-ui-theme] .v040-today .v041-today-scene .v040-page-heading{margin:0}
 body[data-ui-theme] .v040-today .v040-page-heading h1{font-size:2rem!important;line-height:1.2}

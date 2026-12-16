@@ -7,6 +7,7 @@ import {lstat,mkdir,readFile,readdir,realpath,writeFile} from 'node:fs/promises'
 import path from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath,pathToFileURL} from 'node:url';
+import {selectThemeScenes} from './select-theme-scenes.mjs';
 import {createSourceReader} from './public-materials-preflight.mjs';
 import {selectPublicInputs} from './select-public-release-inputs.mjs';
 import {selectEarListeningInputs} from './select-ear-listening.mjs';
@@ -66,10 +67,17 @@ export async function verifyPublicStage(directory,expectedSha){
 
 // Generate a fresh SDK resource overlay. It has no path into the development
 // workspace; the build host can use it in its isolated authority-checked project.
-export async function exportNativeResourceOverlay(stage,manifestSha256,destination,{allowTestFixture=false}={}){
+export async function exportNativeResourceOverlay(stage,manifestSha256,destination,{allowTestFixture=false,inspectStage}={}){
   const manifest=await verifyPublicStage(stage,manifestSha256);
   if(manifest.schemaVersion!==1||manifest.readyForRelease!==false||
      !(manifest.channel==='public-release'||allowTestFixture&&manifest.channel==='isolated-build-test'))throw Error('Staging channel is not eligible');
+  // The formal CLI exercises the verified public files before creating any SDK
+  // input. Isolated fixture and material-only unit tests do not launch browsers.
+  const experience=inspectStage&&await inspectStage(stage,manifest,manifestSha256);
+  if(experience?.issues.length){
+    console.error(JSON.stringify({channel:manifest.channel,manifestSha256,experience}));
+    throw Error('Formal experience regression: '+experience.issues.join('; '));
+  }
   const packages=new Map();
   for(const file of manifest.files){
     let target;
@@ -88,7 +96,7 @@ export async function exportNativeResourceOverlay(stage,manifestSha256,destinati
     await mkdir(path.dirname(target),{recursive:true});await writeFile(target,bytes,{flag:'wx'});
   }
   if(JSON.stringify(inventory(await readTree(destination)))!==JSON.stringify(inventory(packages)))throw Error('SDK resource overlay verification failed');
-  return {directory:destination,files:packages.size,manifestSha256,channel:manifest.channel,nativeCapabilities:{path:NATIVE_CAPABILITIES_PATH,bytes:nativeBytes.length,sha256:sha256(nativeBytes),...FORMAL_HARMONY_CAPABILITIES},...(manifest.materialReview?{materialReview:manifest.materialReview}:{})};
+  return {directory:destination,files:packages.size,manifestSha256,channel:manifest.channel,...(experience?{experience}:{}),nativeCapabilities:{path:NATIVE_CAPABILITIES_PATH,bytes:nativeBytes.length,sha256:sha256(nativeBytes),...FORMAL_HARMONY_CAPABILITIES},...(manifest.materialReview?{materialReview:manifest.materialReview}:{})};
 }
 
 // Test fixtures have a different channel in both the external and embedded
@@ -100,11 +108,18 @@ export async function selectPublicReleaseData({qualificationSelection}={}){
   if(!Array.isArray(selection.questions)||!selection.questions.length)throw Error('正式课程选择为空；未编译或写入发布输入。');
   const ledger=qualification?{assets:[]}:await io.json('content/formal-materials-approvals.json');
   if(!qualification&&(ledger.schemaVersion!==1||!Array.isArray(ledger.assets)))throw Error('Unsupported public approval ledger');
-  const {earListening,dailyCourse,examPackages,...courseSelection}=selection;
+  const {earListening,dailyCourse,examPackages,themeScenes,...courseSelection}=selection;
   const data=await selectPublicInputs({root,selection:courseSelection,approvals:ledger.assets,qualification});
   await appendEarInputs(data,earListening,{channel:qualification?'isolated-build-test':'public-release',approvals:ledger.assets});
   await appendDailyInputs(data,dailyCourse,{channel:qualification?'isolated-build-test':'public-release',approvals:ledger.assets});
   await appendExamInputs(data,examPackages,{channel:qualification?'isolated-build-test':'public-release',approvals:ledger.assets});
+  if(themeScenes!==undefined){
+    if(qualification)throw Error('Theme scenes require a reviewed public selection');
+    const selected=await selectThemeScenes(root,{channel:'public-release',manifestSha256:themeScenes.manifestSha256,approvals:ledger.assets});
+    for(const [name,bytes] of selected.assets)addFile(data.assets,name,bytes);
+    data.attributions.push(...selected.credits);
+    data.themeScenes=selected.assets;
+  }
   if(!qualification){
     const photoIds=new Set(data.questions.filter(q=>q.part===1).map(q=>q.id));
     for(let n=1;n<=12;n++){
@@ -184,8 +199,11 @@ async function writeStage(directory,data,selection,channel){
   // Do not reuse the private channel dist, SDK resources or another existing stage.
   if(await lstat(destination).then(()=>true,error=>{if(error.code!=='ENOENT')throw error;return false;}))throw Error('Destination must be a new staging directory');
   const aiMetadata=await prepareAiReleaseMetadata({root,data,channel});
+  if(data.themeScenes)for(const name of data.themeScenes.keys()){
+    if(!data.aiProvenance?.assets[name.slice(web.length-1)]?.image)throw Error('Missing reviewed theme image provenance: '+name);
+  }
   const {buildPublicFrontend}=await import('../mobile/public-release/build.mjs');
-  const compiled=await buildPublicFrontend({root,questions:data.questions,activeQuestionIds:data.activeQuestionIds,words:data.words,wordProjection:data.wordProjection,clips:data.clips,images:data.images,attributions:data.attributions,earCatalog:data.earCatalog,dailyCourse:data.dailyCourse,compatibleCatalogs:data.compatibleCatalogs,bundledExams:data.bundledExams,aiProvenance:data.aiProvenance});
+  const compiled=await buildPublicFrontend({root,questions:data.questions,activeQuestionIds:data.activeQuestionIds,words:data.words,wordProjection:data.wordProjection,clips:data.clips,images:data.images,attributions:data.attributions,earCatalog:data.earCatalog,dailyCourse:data.dailyCourse,compatibleCatalogs:data.compatibleCatalogs,bundledExams:data.bundledExams,aiProvenance:data.aiProvenance,...(data.themeScenes?{themeScenes:true}:{})});
   const files=new Map();
   for(const [name,bytes] of compiled){
     if(name!=='index.html'&&!/^assets\/[A-Za-z0-9_.-]+\.(?:js|css)$/.test(name))throw Error('Unexpected compiler output: '+name);
@@ -218,7 +236,8 @@ if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.m
       const result=await buildPublicReleaseStage({directory:args[1]});
       console.log(JSON.stringify({directory:result.directory,manifestSha256:result.manifestSha256,files:result.manifest.files.length,readyForRelease:false,...(result.manifest.materialReview?{materialReview:result.manifest.materialReview}:{})}));
     }else if(args.length===6&&args[0]==='--stage'&&args[2]==='--sha256'&&args[4]==='--overlay'){
-      console.log(JSON.stringify(await exportNativeResourceOverlay(args[1],args[3],args[5])));
+      const {inspectFormalStage}=await import('../tests/browser/formal-theme-startup.mjs');
+      console.log(JSON.stringify(await exportNativeResourceOverlay(args[1],args[3],args[5],{inspectStage:inspectFormalStage})));
     }else throw Error('Usage: --out NEW_STAGE or --stage STAGE --sha256 HASH --overlay NEW_SDK_INPUTS');
   }catch(error){console.error(error.message);process.exitCode=1;}
 }
