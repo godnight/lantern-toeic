@@ -120,6 +120,12 @@ async function main(){
     await login.locator('input[name=username]').waitFor();await login.locator('input[name=password]').waitFor();
     await button(login,'返回').click();await policy(page,'privacy','隐私政策');
     assert.equal(await page.locator('#workspace-drawer').count(),0);
+    const consent=login.getByRole('checkbox',{name:'我已阅读并同意用户协议和隐私政策'});
+    assert.equal(await consent.isChecked(),false);
+    await button(login,'华为账号登录').click();
+    await login.getByRole('alert').filter({hasText:'请先阅读并勾选'}).waitFor();
+    assert.equal(await consent.isChecked(),false);
+    await consent.check();
     await button(login,'华为账号登录').click();
     await page.getByRole('heading',{name:'今日',exact:true}).waitFor();
     assert.equal(host.host.trustedOwnerProvider().snapshot().uid,user.id);

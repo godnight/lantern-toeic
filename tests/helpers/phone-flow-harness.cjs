@@ -64,7 +64,7 @@ export default {async fetch(request,env){const r=new URL(request.url).pathname;
  try{
  const db=await mf.getD1Database('DB');
  const migrations=fs.readdirSync(path.join(site,'drizzle')).filter(n=>/^\d+.*\.sql$/.test(n)).sort().map(n=>path.join(site,'drizzle',n));
- if(productOnly){assert.equal(migrations.length,9);assert(migrations.some(n=>n.endsWith('0008_phone_challenges.sql')));}else{assert(!migrations.some(n=>path.basename(n).startsWith('0008_')));migrations.push(path.join(candidate,'drizzle/0008_phone_challenges.sql'));}
+ if(productOnly){assert.equal(migrations.length,10);assert.deepEqual(migrations.slice(-2).map(n=>path.basename(n)),['0008_phone_challenges.sql','0009_huawei_auth.sql']);}else{assert(!migrations.some(n=>path.basename(n).startsWith('0008_')));migrations.push(path.join(candidate,'drizzle/0008_phone_challenges.sql'));}
  for(const p of migrations){const raw=fs.readFileSync(p);sourcePins.set(p,{path:p,bytes:raw.length,sha256:crypto.createHash('sha256').update(raw).digest('hex')});await db.batch(raw.toString('utf8').split('--> statement-breakpoint').map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));}
 
  const dispatch=(route,body,cookie,headers={})=>mf.dispatchFetch(origin+route,{method:body===undefined?'GET':'POST',headers:{...(body===undefined?{}:{Origin:origin,'Content-Type':'application/json'}),...(cookie?{Cookie:cookie}:{}),...headers},...(body===undefined?{}:{body:JSON.stringify(body)})});

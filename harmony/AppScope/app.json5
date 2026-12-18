@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.lantern.toeic",
     "vendor": "LANTERN",
-    "versionCode": 20097,
-    "versionName": "0.4.26",
+    "versionCode": 20098,
+    "versionName": "0.4.27",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

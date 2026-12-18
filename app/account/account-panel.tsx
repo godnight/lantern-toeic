@@ -2,6 +2,7 @@
 import {PUBLIC_COURSE_EDITION} from '@/lib/public-course-edition';
 import {useEffect,useId,useRef,useState,type FormEvent,type ReactNode} from 'react';
 import type {ConfirmClosure} from '@/lib/account-closure-client';
+import {PhoneLoginConsent,useLoginConsent} from './login-consent';
 import {PublicInfoLinks} from '../learn/legal-pages';
 import {validateProductCredentials} from '@/lib/product-identity';
 import type {NativeAccountState} from '@/lib/native-account-controller';
@@ -35,9 +36,11 @@ function SimplifiedAccountPanel({state,initialMode='register',onSubmit,onRecheck
  useEffect(()=>{if(state.status!=='ready')clear();},[state.status]);
  useEffect(()=>{const hide=()=>clear();window.addEventListener('pagehide',hide);document.addEventListener('visibilitychange',hide);return()=>{window.removeEventListener('pagehide',hide);document.removeEventListener('visibilitychange',hide);};},[]);
  const available=state.status==='ready'&&!state.unavailable&&state.capabilities.passwordLogin;
+ const choosingLogin=state.status==='ready'&&!state.unavailable&&(!state.user||switching)&&!!(available||phone?.login||huawei?.login);
+ const consent=useLoginConsent(choosingLogin);
  const formOpen=!phone?.form&&available&&(!state.user||switching)&&formRequested,notice=waitNotice||accountNotice(state,lastSubmit.current),resultUnknown=state.status==='blocked'&&/账号操作|结果未知|结果尚未确认|结果未确认/.test(state.message);
  const change=(field:Field,value:string)=>{if(field==='username')setUsername(value);else if(field==='password')setPassword(value);else setConfirmation(value);setErrors(previous=>{const next={...previous};delete next[field];if(field==='password')delete next.confirmation;return next;});};
- const submit=async(event:FormEvent)=>{event.preventDefault();if(!available)return;const validation=validateProductCredentials(username,password,mode==='register'?confirmation:undefined);if(!validation.ok){setErrors({[validation.field]:validation.message});requestAnimationFrame(()=>{const input=inputs.current[validation.field];input?.focus({preventScroll:true});(input?.closest('label')??input)?.scrollIntoView({block:'start',behavior:'auto'});});return;}lastSubmit.current=mode;const submission=onSubmit(mode,validation.credentials);if(submission===false)return;clear();await submission;setSwitching(false);};
+ const submit=async(event:FormEvent)=>{event.preventDefault();if(!available||!formOpen)return;const validation=validateProductCredentials(username,password,mode==='register'?confirmation:undefined);if(!validation.ok){setErrors({[validation.field]:validation.message});requestAnimationFrame(()=>{const input=inputs.current[validation.field];input?.focus({preventScroll:true});(input?.closest('label')??input)?.scrollIntoView({block:'start',behavior:'auto'});});return;}if(!consent.confirm())return;lastSubmit.current=mode;const submission=onSubmit(mode,validation.credentials);if(submission===false)return;clear();await submission;setSwitching(false);};
  const field=(name:Field,label:string,value:string)=>{
   const hint=undefined;
   const placeholder=name==='username'?(mode==='register'?'3–32 位字母、数字或下划线':'输入用户名'):name==='password'?(mode==='register'?'8–128 个字符':'输入密码'):'再次输入密码';
@@ -59,24 +62,26 @@ function SimplifiedAccountPanel({state,initialMode='register',onSubmit,onRecheck
     {checking&&<div className="login-simple-check" role="status"><span className="login-simple-spinner" aria-hidden="true"/><span className="login-simple-sr-only">{authorization?'正在登录':'正在核对账号'}</span></div>}
     {(blocked||unavailable)&&<button className="login-simple-primary" type="button" onClick={()=>{clear();onRecheck();}}>{expired||resultUnknown?'重新核对':'重试'}</button>}
     {state.status==='ready'&&state.user&&!switching&&<><p>当前账号：<strong>{state.user.username}</strong></p><button className="login-simple-primary" type="button" onClick={onBack??onEnter}>{onBack?'返回学习':'进入本机学习'}</button><button className="login-simple-secondary" type="button" onClick={()=>{clear();setSwitching(true);setMode('login');setFormRequested(true);}}>切换账号</button><button className="login-simple-secondary" type="button" onClick={()=>{clear();onLogout();}}>退出本机</button>{!state.unavailable&&huawei?.binding&&<><button className="login-simple-secondary" type="button" onClick={()=>{clear();huawei.onBind();}}>绑定华为账号</button><p>绑定到当前微光账号，保留现有学习记录与登录方式，不会合并其他微光账号。</p></>}</>}
-    {state.status==='ready'&&!state.unavailable&&(!state.user||switching)&&!formOpen&&!phone?.form&&<>{huawei?.login&&<button className="login-simple-primary" type="button" onClick={()=>{clear();huawei.onLogin();}}>华为账号登录</button>}{phone?.login&&<button type="button" className="login-simple-secondary" onClick={()=>{clear();phone.onOpen('login');}}>手机号验证码登录</button>}{available&&<button className={huawei?.login?'login-simple-secondary':'login-simple-primary'} type="button" onClick={()=>{clear();setMode('login');setFormRequested(true);}}>账号密码登录</button>}</>}
-    {phone?.form}
+    {state.status==='ready'&&!state.unavailable&&(!state.user||switching)&&!formOpen&&!phone?.form&&<>{huawei?.login&&<button className="login-simple-primary" type="button" onClick={()=>{if(consent.confirm()){clear();huawei.onLogin();}}}>华为账号登录</button>}{phone?.login&&<button type="button" className="login-simple-secondary" onClick={()=>{clear();phone.onOpen('login');}}>手机号验证码登录</button>}{available&&<button className={huawei?.login?'login-simple-secondary':'login-simple-primary'} type="button" onClick={()=>{clear();setMode('login');setFormRequested(true);}}>账号密码登录</button>}</>}
+    {!phone?.form&&!formOpen&&consent.control}
+    {phone?.form&&<PhoneLoginConsent.Provider value={consent}>{phone.form}</PhoneLoginConsent.Provider>}
     {state.status==='ready'&&notice&&<p role="status" aria-live="polite" className={`login-simple-notice${!waitNotice&&/未被接受|频繁|已绑定其他|未获确认/.test(notice)?' login-simple-notice--error':''}`}>{notice}</p>}
     {formOpen&&<form noValidate onSubmit={event=>void submit(event)} className="login-simple-form">
      {field('username','用户名',username)}{field('password','密码',password)}
      {mode==='register'&&field('confirmation','再次输入密码',confirmation)}
+     {consent.control}
      <button className="login-simple-primary" type="submit">{mode==='register'?'注册':'登录'}</button>
      <button className="login-simple-secondary" type="button" onClick={()=>{clear();setMode(mode==='register'?'login':'register');}}>{mode==='register'?'已有账号，去登录':'注册账号'}</button>
     </form>}
    </div>
   </section>
-  <footer className="login-simple-footer"><div className="login-simple-support">{onLegacy&&<><button type="button" onClick={()=>{clear();onLegacy();}}>旧本机数据与备份</button><span aria-hidden="true">·</span></>}<button type="button" onClick={()=>help.current?.showModal()}>帮助</button></div><PublicInfoLinks compact kinds={['privacy','terms']} className="login-simple-legal"/></footer>
+  <footer className="login-simple-footer"><div className="login-simple-support">{onLegacy&&<><button type="button" onClick={()=>{clear();onLegacy();}}>旧本机数据与备份</button><span aria-hidden="true">·</span></>}<button type="button" onClick={()=>help.current?.showModal()}>帮助</button></div>{!choosingLogin&&<PublicInfoLinks compact kinds={['privacy','terms']} className="login-simple-legal"/>}</footer>
   <dialog ref={help} className="login-simple-help" aria-labelledby={prefix+'-help-title'}><div className="login-simple-help-head"><h2 id={prefix+'-help-title'}>帮助</h2><button type="button" aria-label="关闭" onClick={()=>help.current?.close()}>×</button></div><details><summary>账号规则</summary><p>用户名为 3–32 位英文字母、数字或下划线，不区分大小写，首尾空白会去除。</p><p>密码为 8–128 个有效字符，不含空字符；首尾空白属于密码。</p><p>暂不支持找回密码。登录后可在账号与安全中申请注销账号。</p></details><div onClick={()=>help.current?.close()}><PublicInfoLinks compact kinds={['support']}/></div></dialog>
  </main>;
 }
 
 
-export function AccountPanel(props:Parameters<typeof SimplifiedAccountPanel>[0]&{simplified?:boolean}){
- const {simplified,...rest}=props;
- return simplified&&!(rest.state.status==='ready'&&rest.state.user)?<SimplifiedAccountPanel {...rest}/>:<LegacyAccountPanel {...rest}/>;
+export function AccountPanel(props:Parameters<typeof SimplifiedAccountPanel>[0]&{simplified?:boolean;nativeLogin?:boolean}){
+ const {simplified,nativeLogin,...rest}=props;
+ return simplified&&!(rest.state.status==='ready'&&rest.state.user)?<SimplifiedAccountPanel {...rest}/>:<LegacyAccountPanel {...rest} nativeLogin={nativeLogin}/>;
 }

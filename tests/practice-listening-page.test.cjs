@@ -14,6 +14,14 @@ test('listening opens a standalone selection page and starts actual selected col
  const sample=[{id:'l1',part:1},{id:'l2',part:2}],catalog=[{id:'other',part:4},{id:'r',part:5}];
  const props={questions:catalog,listening:sample,busy:false,tab:'lr',onTab(){},onStart:(rows,task)=>starts.push({rows,task}),onPart(){},onCustom(){},onWrong(){},onListeningWrong(){},onMock(){},children:null,onListeningFocusChange:value=>events.push(value)};
  const render=()=>{cursor=0;return PracticeHome(props);};let tree=render();
+ assert.match(text(tree),/口语/);
+ props.speakingMode='none';props.tab='speaking';tree=render();
+ assert.equal(nodes(tree,n=>n.type==='Tabs')[0].props.value,'lr');
+ assert.equal(nodes(tree,n=>n.props?.value==='speaking').length,0);
+ props.speakingMode='history';props.children='existing clips';tree=render();
+ assert.match(text(tree),/录音历史/);assert.match(text(tree),/existing clips/);
+ assert.doesNotMatch(text(tree),/口语/);
+ props.speakingMode='none';props.tab='lr';tree=render();
  const button=label=>{const a=nodes(tree,n=>n.type==='button'&&text(n).includes(label));assert.equal(a.length,1,label);return a[0]};
  button('听力').props.onClick();tree=render();assert.equal(nodes(tree,n=>n.props?.className==='listening-page').length,1);
  button('开始本组').props.onClick();assert.deepEqual(starts[0].rows,sample);assert.equal(starts[0].task.origin.collection,'listening50');

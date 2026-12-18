@@ -1,5 +1,6 @@
 'use client';
-import {useEffect,useRef,useState,type FormEvent} from 'react';
+import {PhoneLoginConsent} from './login-consent';
+import {useContext,useEffect,useRef,useState,type FormEvent} from 'react';
 import {normalizeMainlandPhone,parsePhoneCapabilities,parsePhoneChallenge,parsePhoneOutcome,phoneOutcomeMessage,
   type PhoneChallenge,type PhoneClientTransport,type PhoneOutcome,type PhonePurpose,type PhoneVerification} from '@/lib/phone-auth-client';
 
@@ -9,6 +10,7 @@ export type PhoneFlowProps={purpose:PhonePurpose;transport:PhoneClientTransport;
 
 /** Shared real React form; successful mutation never authenticates or selects an owner. */
 export default function PhoneFlow({purpose,transport,onMutation,challenge:resume,onChallenge,outcome,disabled=false}:PhoneFlowProps){
+  const consent=useContext(PhoneLoginConsent);
   const [phase,setPhase]=useState<'loading'|'ready'|'unavailable'|'unknown'>('loading');
   const [phone,setPhone]=useState(resume?.purpose===purpose?resume.phone:'');const [code,setCode]=useState('');
   const [challenge,setChallenge]=useState<PhoneChallenge|null>(resume?.purpose===purpose?resume:null);
@@ -46,6 +48,7 @@ export default function PhoneFlow({purpose,transport,onMutation,challenge:resume
   const expired=!!challenge&&Date.parse(challenge.expiresAt)<=now;
   async function send(){
     if(disabled||locked.current||phase!=='ready'||!normalized||resendSeconds>0)return;
+    if(purpose==='login'&&!consent?.confirm())return;
     cancel();const current=++generation.current,controller=new AbortController();pending.current=controller;locked.current=true;
     setBusy(true);setCode('');setMessage('');
     try{const reply=await transport.request('challenge',{purpose,phone:normalized},controller.signal);
@@ -59,6 +62,7 @@ export default function PhoneFlow({purpose,transport,onMutation,challenge:resume
   }
   async function submit(event:FormEvent<HTMLFormElement>){
     event.preventDefault();if(disabled||locked.current||phase!=='ready'||!challenge||expired||verifyRetryTime>now||outcome?.attemptsRemaining===0||normalized!==challenge.phone||!/^[0-9]{6}$/.test(code))return;
+    if(purpose==='login'&&!consent?.confirm())return;
     const body={challengeId:challenge.challengeId,phone:challenge.phone,code};setCode('');locked.current=true;setBusy(true);setMessage('');
     const current=generation.current;
     try{await onMutation(purpose,body);}catch{if(alive.current&&current===generation.current){setPhase('unknown');setMessage('提交结果未知，请先重新核对账号；不会假定已绑定或登录。');}}
@@ -73,6 +77,7 @@ export default function PhoneFlow({purpose,transport,onMutation,challenge:resume
     {phase==='ready'&&<form onSubmit={event=>void submit(event)} style={{display:'grid',gap:12}}>
       <label className="field" htmlFor={id+'-number'}>手机号（+86）<input id={id+'-number'} name="phone" type="tel" inputMode="tel" autoComplete="tel-national" value={phone}
         disabled={disabled||busy} onChange={event=>{setPhone(event.target.value);clearChallenge();setMessage('');}} required/></label>
+      {purpose==='login'&&consent?.control}
       <button type="button" className="button secondary" disabled={blocked||!normalized||resendSeconds>0} onClick={()=>void send()}>
         {busy?'正在处理……':resendSeconds>0?`${resendSeconds} 秒后可重发`:challenge?'重新发送验证码':'发送验证码'}</button>
       {challenge&&<><label className="field" htmlFor={id+'-code'}>短信验证码<input id={id+'-code'} name="code" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code}

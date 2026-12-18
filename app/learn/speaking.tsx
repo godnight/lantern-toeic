@@ -51,6 +51,7 @@ export function SpeakingSample({prompt}:{prompt:Speaking}){
 
 /** Existing prompts remain separate tasks; no complete-test or AI-score claim. */
 export function SpeakingTaskCatalog({prompts,onOpen,disabled=false}:{prompts:Speaking[];onOpen:(prompt:Speaking)=>void;disabled?:boolean}){
+ if(!prompts.length)return null;
  return <section className="speaking-catalog" aria-label="口语专项目录">
   <div className="speaking-catalog-intro"><h2>选一项，开口练一次</h2><p>{prompts.length} 类原创专项 · 录音、回听与自评，不换算正式成绩。</p></div>
   <div className="speaking-task-grid">{prompts.map((prompt,index)=><article className="speaking-task" key={prompt.id}>

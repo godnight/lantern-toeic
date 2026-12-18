@@ -92,6 +92,9 @@ test('actual native speaking room exposes unsupported capture without creating a
  assert.equal(h.recorders.length,0);assert.equal(h.saves.length,0);assert.equal(h.button('开始准备').props.disabled,false);assert.match(text(h.render()),/原生 AAC 录音暂不可用/);assert.equal(lab.requests.filter(r=>r.action==='ack').length,0);
 });
 
+test('an edition without prompts never presents a zero-task catalog',()=>{
+ const h=harness();assert.equal(h.exports.SpeakingTaskCatalog({prompts:[],onOpen:()=>assert.fail()}),null);
+});
 test('all five shipped speaking tasks route by the original prompt object and expose actual preparation/answer times',()=>{
  const h=harness();const opened=[];const tree=h.exports.SpeakingTaskCatalog({prompts,onOpen:prompt=>opened.push(prompt)});
  const buttons=nodes(tree,node=>node.type==='button');assert.equal(buttons.length,5);buttons.forEach(button=>button.props.onClick());assert.deepEqual(opened,prompts);

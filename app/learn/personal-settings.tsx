@@ -25,7 +25,7 @@ function SettingsRow({icon:Icon,label,value,onClick,disabled=false}:SettingsRowP
 export type PersonalSettingsProps={
   name:string;scope:string;theme:Theme;dailyNewLabel:string;accountLabel:string;syncLabel:string;
   onPlan:()=>void;onThemes:()=>void;onAccount:()=>void;onBackups:()=>void;
-  onPreferences:()=>void;onRecordings:()=>void;onAbout:()=>void;onSync:()=>void;
+  onPreferences:()=>void;onRecordings?:()=>void;onAbout:()=>void;onSync:()=>void;
   /** Disable changes while the current identity's records cannot be read. */
   disabled?:boolean;syncDisabled?:boolean;onAssistant?:()=>void;
 };
@@ -50,7 +50,7 @@ export function PersonalSettings({name,scope,theme,dailyNewLabel,accountLabel,sy
       <SettingsRow icon={ShieldCheck} label="账号与安全" value={accountLabel} onClick={onAccount}/>
       <SettingsRow icon={Cloud} label="记录同步" value={syncLabel} onClick={onSync} disabled={syncDisabled||disabled}/>
       <SettingsRow icon={Settings2} label="数据管理" onClick={onBackups}/>
-      <SettingsRow icon={Mic} label="录音历史" onClick={onRecordings}/>
+      {onRecordings&&<SettingsRow icon={Mic} label="录音历史" onClick={onRecordings}/>}
     </div>
     <h2 className="v040-group-label">应用</h2>
     <div className="v040-settings-group"><PublicInfoLinks/><SettingsRow icon={Info} label="关于微光英语" onClick={onAbout}/></div>
