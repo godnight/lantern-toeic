@@ -73,7 +73,9 @@ export default function VocabularyLibrary({owner,online=true,onQuestion,initialM
  const deferredQuery=useDeferredValue(searchQuery);
  const words=useMemo(()=>mergeWordCatalog(learningWords,dictionary),[dictionary]);
  const wordById=useMemo(()=>new Map(words.map(word=>[word.id,word])),[words]);
- const dictionaryIndex=useMemo(()=>indexDictionary(words),[words]);
+ const queryKey=searchText(deferredQuery);
+ const needsIndex=mode==='dictionary'&&filter==='all'&&!!queryKey;
+ const dictionaryIndex=useMemo(()=>needsIndex?indexDictionary(words):[],[words,needsIndex]);
  const stateEvents=useMemo(()=>vocabularyStates(store.events),[store.events]);
  const wordState=(id:string)=>stateEvents.get(id)||emptyVocabularyState;
  const starred=[...stateEvents.values()].filter(s=>s.starred).length,due=[...stateEvents.values()].filter(s=>s.due>0&&s.due<=now).length;
@@ -105,12 +107,21 @@ export default function VocabularyLibrary({owner,online=true,onQuestion,initialM
   if(filter==='all')return mode==='dictionary'?(!searchText(deferredQuery)&&memberBook!=='all'?words:findDictionary(dictionaryIndex,deferredQuery)):searchWords(learningWords,deferredQuery,category).map(w=>wordById.get(w.id)!);
   if(!privateReady)return [];
   const candidates=[...stateEvents].filter(([,s])=>filter==='starred'?s.starred:s.due>0&&s.due<=now).map(([id])=>wordById.get(id)).filter((w):w is Word=>!!w);
-  return mode==='dictionary'?findDictionary(indexDictionary(candidates),deferredQuery||'') .concat(!searchText(deferredQuery)?candidates:[]):searchWords(candidates,deferredQuery,category);
+  if(mode==='dictionary')return searchText(deferredQuery)?findDictionary(indexDictionary(candidates),deferredQuery):candidates;
+  return searchWords(candidates,deferredQuery,category);
  },[filter,mode,dictionaryIndex,deferredQuery,category,wordById,stateEvents,now,privateReady,memberBook,words]);
  const filtered=useMemo(()=>memberBook==='all'?unscoped:unscoped.filter(word=>belongsToWordbook(word.word,memberBook)),[unscoped,memberBook]);
- const exact=filtered.filter(w=>!!searchText(deferredQuery)&&searchText(w.word)===searchText(deferredQuery));
- const related=filtered.filter(w=>!exact.some(e=>e.id===w.id));
- const visible=[...exact,...related].slice(0,limit),detail=detailId?wordById.get(detailId):undefined;
+ const {ranked,exactCount}=useMemo(()=>{
+  if(!queryKey)return {ranked:filtered,exactCount:0};
+  const exact:Word[]=[],related:Word[]=[];
+  for(const word of filtered){
+   if(searchText(word.word)===queryKey)exact.push(word);
+   else related.push(word);
+  }
+  return {ranked:exact.concat(related),exactCount:exact.length};
+ },[filtered,queryKey]);
+
+ const visible=ranked.slice(0,limit),detail=detailId?wordById.get(detailId):undefined;
  const card=session?wordById.get(session[index]):undefined,finished=!!session&&index>=session.length;
  const updating=query!==deferredQuery;
  const frame=(callback:()=>void)=>{if(typeof requestAnimationFrame==='function')requestAnimationFrame(callback);else setTimeout(callback,0);};
@@ -188,7 +199,7 @@ export default function VocabularyLibrary({owner,online=true,onQuestion,initialM
  },[session,detailId,singleColumn,overlayBlocked,onBack]);
 
  const openDetail=(w:Word)=>{saveContext(w.id);setDetailId(w.id);setMarkError(null);if(singleColumn||innerHistory.current)pushInnerHistory('detail',w.id);};
- const start=()=>{if(lookupOnly||!filtered.length||!privateReady)return;saveContext(detailId,detailId?domId('word-result-'+detailId):domId('self-test'));sessionId.current=vocabularyId();answered.current.clear();const words=[...exact,...related].slice(0,20).map(w=>w.id);setSession(words);setIndex(0);setRevealed(false);setGradeError(null);pushInnerHistory('session',null,words);writeScroll(0);};
+ const start=()=>{if(lookupOnly||!filtered.length||!privateReady)return;saveContext(detailId,detailId?domId('word-result-'+detailId):domId('self-test'));sessionId.current=vocabularyId();answered.current.clear();const words=ranked.slice(0,20).map(w=>w.id);setSession(words);setIndex(0);setRevealed(false);setGradeError(null);pushInnerHistory('session',null,words);writeScroll(0);};
  const directDueStarted=useRef<{owner:string|null;started:boolean}>({owner,started:false});
  if(directDueStarted.current.owner!==owner)directDueStarted.current={owner,started:false};
  useEffect(()=>{
@@ -228,11 +239,11 @@ export default function VocabularyLibrary({owner,online=true,onQuestion,initialM
   </>:<>
    {dictionaryError&&<div className="vocab-alert" role="alert"><b>词典暂时未能读取</b><p>{dictionaryError} 查询与筛选已保留，场景词仍可使用。</p><div className="button-row"><button className="text-button" onClick={()=>setDictionaryRetry(n=>n+1)}>重试加载词典</button>{!lookupOnly&&<button className="text-button" onClick={()=>changeMode('learn')}>改查场景词</button>}</div></div>}
    {partial&&<div className="vocab-status" role="status">{dictionaryLoading?'正在加载英汉词典… 输入已保留。':'通用词典尚未读入。'}{filtered.length>0&&' 当前仅显示场景词匹配，通用结果尚不完整。'}</div>}
-   {(!initial||updating)&&!(detail&&singleColumn)&&<p className="word-result-count" role="status" aria-live="polite">{updating?(composing.current?'正在输入… ':'正在更新结果… ')+(searchText(deferredQuery)?`当前结果对应“${deferredQuery.trim()}”。`:'尚未执行这次输入。'):blockingEmpty&&!filtered.length?'结果尚未完整读入':`${filtered.length} 个结果${exact.length?' · 精确词头优先':''}`}</p>}
+   {(!initial||updating)&&!(detail&&singleColumn)&&<p className="word-result-count" role="status" aria-live="polite">{updating?(composing.current?'正在输入… ':'正在更新结果… ')+(searchText(deferredQuery)?`当前结果对应“${deferredQuery.trim()}”。`:'尚未执行这次输入。'):blockingEmpty&&!filtered.length?'结果尚未完整读入':`${filtered.length} 个结果${exactCount?' · 精确词头优先':''}`}</p>}
    <div className="vocab-results-layout">
     <div className="vocab-results" aria-label="词汇结果">
      {initial?<div className="vocab-empty"><Search size={28}/><h2>从一个词开始</h2><p>输入英文词头或中文释义。相关匹配不包含拼写纠错。</p></div>:visible.length?<>
-      <div className="word-grid">{visible.map((w,i)=><article className={'word-row'+(detailId===w.id?' vocab-selected':'')} key={w.id}>{i===exact.length&&exact.length>0&&<span className="vocab-group-label">相关匹配</span>}<button id={domId('word-result-'+w.id)} className="word-open" onClick={()=>openDetail(w)} aria-current={detailId===w.id?true:undefined}><span className="vocab-result-head"><h2 lang="en">{w.word}</h2><span className="vocab-match">{searchText(deferredQuery)?searchText(w.word)===searchText(deferredQuery)?'精确':'相关':filter==='starred'?'生词':filter==='due'?'到期':'场景'}</span></span><p>{w.meaning}</p><small>{posLabel(w.pos)} · {CATEGORIES[w.category]||'通用词典'}</small></button><button className="word-star" aria-label={(wordState(w.id).starred?'移出生词本：':'加入生词本：')+w.word} aria-pressed={wordState(w.id).starred} disabled={!store.ready||!!store.error} onClick={()=>mark(w)}><Star size={18} fill={wordState(w.id).starred?'currentColor':'none'}/></button></article>)}</div>
+      <div className="word-grid">{visible.map((w,i)=><article className={'word-row'+(detailId===w.id?' vocab-selected':'')} key={w.id}>{i===exactCount&&exactCount>0&&<span className="vocab-group-label">相关匹配</span>}<button id={domId('word-result-'+w.id)} className="word-open" onClick={()=>openDetail(w)} aria-current={detailId===w.id?true:undefined}><span className="vocab-result-head"><h2 lang="en">{w.word}</h2><span className="vocab-match">{searchText(deferredQuery)?searchText(w.word)===searchText(deferredQuery)?'精确':'相关':filter==='starred'?'生词':filter==='due'?'到期':'场景'}</span></span><p>{w.meaning}</p><small>{posLabel(w.pos)} · {CATEGORIES[w.category]||'通用词典'}</small></button><button className="word-star" aria-label={(wordState(w.id).starred?'移出生词本：':'加入生词本：')+w.word} aria-pressed={wordState(w.id).starred} disabled={!store.ready||!!store.error} onClick={()=>mark(w)}><Star size={18} fill={wordState(w.id).starred?'currentColor':'none'}/></button></article>)}</div>
       {filtered.length>limit&&<button className="button secondary word-more" onClick={()=>setLimit(n=>n+24)}>再显示 24 个</button>}
       {!!searchText(deferredQuery)&&<p className="word-footnote vocab-match-note">相关匹配：前缀、词内或释义；不包含拼写纠错。</p>}
      </>:blockingEmpty?<div className="vocab-empty" role="status"><BookOpen size={28}/><h2>{filter!=='all'&&!store.ready?'正在读取词库记录':dictionaryLoading?'正在准备词典':'内容尚未完整读入'}</h2><p>请先等待或重试读取，或查看已有场景词；不将读取失败当作零结果。</p>{dictionaryLoading&&<div className="vocab-skeleton" aria-hidden="true"><i/><i/><i/></div>}</div>:<div className="vocab-empty"><BookOpen size={28}/><h2>{filter==='starred'?'没有匹配的生词':filter==='due'?'这个范围没有到期词':`未找到“${deferredQuery.trim()}”`}</h2><p>{filter==='all'?'试试完整词头或中文释义。当前不提供自动拼写纠错。':'可以清除筛选或换个词。提前复练不提高间隔。'}</p><button className="button secondary" onClick={()=>{setFilter('all');setCategory('all');if(filter==='all'){setQuery('');setSearchQuery('');}reset();}}>{filter==='all'?'清空查询':'清除筛选'}</button></div>}

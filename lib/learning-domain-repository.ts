@@ -119,6 +119,10 @@ export class LearningDomainRepository {
  private verifiedCommandUnits=0;
  constructor(private db:IDBDatabase|null,scope:WorkflowScope,private unavailable?:DomainBlockedReason,private readObserver?:ReadObserver){this.scope=Object.freeze(canonicalValue(scope) as WorkflowScope);this.scopeKey=workflowScopeKey(this.scope);}
  close(){this.closed=true;this.verifiedCommands.clear();this.verifiedCommandUnits=0;this.db?.close();}
+ private discardVerifiedCommand(id:string){
+  const prior=this.verifiedCommands.get(id);
+  if(prior){this.verifiedCommandUnits-=prior.units;this.verifiedCommands.delete(id);}
+ }
  private snapshotCommand(raw:unknown):DomainStoredCommand {
   // Always read the current row from this transaction. Reuse validation only
   // when EVERY JSON field is exactly equal, never just its ID/revision/hash.
@@ -128,14 +132,14 @@ export class LearningDomainRepository {
   const old=this.verifiedCommands.get(id);
   if(old&&sameStoredJson(raw,old.input))return JSON.parse(old.output) as DomainStoredCommand;
   const input=canonicalJson(raw);
-  const result=externalCommand(commandRow(raw,this.scopeKey)),output=JSON.stringify(result);
-  const units=input.length+output.length,limit=4*1024*1024; // Per-open serialized character budget
-  if(old){this.verifiedCommandUnits-=old.units;this.verifiedCommands.delete(id);}
-  if(units<=limit){
-   while(this.verifiedCommands.size>=256||this.verifiedCommandUnits+units>limit){
-    const first=this.verifiedCommands.keys().next().value;if(first===undefined)break;
-    const prior=this.verifiedCommands.get(first)!;this.verifiedCommandUnits-=prior.units;this.verifiedCommands.delete(first);
-   }
+  const result=externalCommand(commandRow(raw,this.scopeKey));
+  if(old)this.discardVerifiedCommand(id);
+  // Every scan visits the same index order. Evicting on a miss would turn
+  // the next hit into another miss all the way through an over-budget scan.
+  const remaining=4*1024*1024-this.verifiedCommandUnits; // Serialized characters per open repository
+  if(this.closed||this.verifiedCommands.size>=256||input.length>=remaining)return result;
+  const output=JSON.stringify(result),units=input.length+output.length;
+  if(units<=remaining){
    this.verifiedCommands.set(id,{input:JSON.parse(input),output,units});this.verifiedCommandUnits+=units;
   }
   return result;
@@ -193,6 +197,14 @@ export class LearningDomainRepository {
    const readAll=(name:string)=>request(tx.objectStore(name).index('scope').getAll(this.scopeKey));
    const [rows,receipts]=await Promise.all([Promise.all(DOMAIN_COLLECTIONS.map(readAll)),readAll('receipts')]);
    DOMAIN_COLLECTIONS.forEach((name,index)=>{records[name]=rows[index].map(value=>externalRow(storedRow(value,this.scopeKey)));});
+   // Reclaim deleted or moved rows before admitting new ones. This set is
+   // bounded by the cache, even for a large history.
+   const missing=new Set(this.verifiedCommands.keys());
+   for(const row of receipts){
+    if(!missing.size)break;
+    if(object(row)&&typeof row.id==='string')missing.delete(row.id);
+   }
+   for(const id of missing)this.discardVerifiedCommand(id);
    const commands=receipts.map(value=>this.snapshotCommand(value));
    return {kind:'lantern-workflow',schemaVersion:1,scope:canonicalValue(this.scope) as WorkflowScope,records,commands};
  }

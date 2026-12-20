@@ -114,7 +114,8 @@ test('first submitted local paper feeds raw Parts, elapsed time and missed items
   await entry.ready();
   entry.change('听读目标分', String(goal.target));
   entry.change('固定考试日', goal.examDate);
-  assert.match(entry.text, /待摸底：尚无近期可信L\/R分项基线/);
+  assert.ok(entry.text.includes('待摸底 · 目标'+goal.target+' · 考试日'+goal.examDate));
+  assert.match(entry.text, /完成摸底后再调整重点。暂不能估算达标时间。/);
   assert.match(entry.text, /未答\s*99\s*题/);
   const atAge = age => buildLrGoalV2(goal, {...context, today: lrDateOffset(today, age)});
   assert.equal(atAge(28).diagnostic.reading.unanswered, 99);

@@ -80,6 +80,14 @@ function entryHarness(options={}){
  });
 }
 function workspaceDeclarations(names,bindings){
+ if(names.includes('lrContext')){
+  // Project the same synthetic questions as the active catalog and evaluate
+  // the real attempt projection alongside the real plan-unit selector.
+  const {activePlanUnits}=createSourceLoader({root}).load('lib/practice-active-catalog.ts');
+  const activeQuestionIds=new Set(bindings.installedLrCatalog.units.flatMap(unit=>unit.questionIds));
+  bindings={activePlanUnits,activeQuestionIds,attempts:bindings.data.attempts,owner:'fixture',useMemo:compute=>compute(),...bindings};
+  names=['attemptedIds',...names];
+ }
  const source=fs.readFileSync(path.join(root,'app/study-workspace.tsx'),'utf8'),ast=ts.createSourceFile('study-workspace.tsx',source,ts.ScriptTarget.ES2022,true,ts.ScriptKind.TSX),declarations=new Map();
  function visit(node){if(ts.isVariableDeclaration(node)&&ts.isIdentifier(node.name)&&names.includes(node.name.text)){assert(!declarations.has(node.name.text),'Ambiguous actual variable '+node.name.text);declarations.set(node.name.text,node);}ts.forEachChild(node,visit);}visit(ast);
  const code=names.map(name=>{const node=declarations.get(name);assert(node?.initializer,'Missing actual workspace declaration '+name);return (node.parent.flags&ts.NodeFlags.Const?'const ':'let ')+name+'='+node.initializer.getText(ast)+';';}).join('\n')+'\nexports.value={'+names.join(',')+'};';

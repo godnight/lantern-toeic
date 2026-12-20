@@ -88,3 +88,27 @@ for(const reason of ['navigation','owner']) test(`迟到的计划准备不能越
  const before=f.h.shell().props.nav;resolve({status:'applied'});await completion;await tick();f.h.render();
  assert.equal(f.h.shell().props.nav,before);assert.deepEqual(f.calls.start,['review']);f.h.unmount();
 });
+
+test('switching workspace pages reuses history only while the readable snapshot is current',t=>{
+ const data=structuredClone(model.EMPTY_DATA);
+ data.attempts=Array.from({length:100},(_,id)=>({id:'r'+id,qid:'old'+id,mode:'review',correct:true,createdAt:'2020-01-01T00:00:00.000Z'}));
+ const api={data,ready:true,recordsReadable:true,sync:'local',issues:[],syncNow(){}};
+ const h=create(api,{owner:'A',vocabulary:{ready:true,error:'',events:[],sync:'local',retry(){}},
+  plan:{ready:true,error:'',activeSession:null,projection:null}});
+ t.after(()=>h.unmount());
+ const original=Intl.DateTimeFormat.prototype.formatToParts;
+ let reads=0;
+ t.mock.method(Intl.DateTimeFormat.prototype,'formatToParts',function(...args){reads++;return original.apply(this,args);});
+ for(const nav of ['train','themes','about','profile','review','progress','vocabulary','today']){
+  reads=0;h.navigate(nav);
+  assert.ok(reads<10,nav+' should not walk historical dates again: '+reads);
+ }
+ reads=0;api.data={...data,attempts:data.attempts.slice()};h.render();
+ assert.ok(reads>=100&&reads<110,'new snapshot is projected exactly once: '+reads);
+ reads=0;api.data={...api.data,profile:{...data.profile,timezone:'America/New_York'}};h.render();
+ assert.ok(reads>=100&&reads<110,'a changed time zone invalidates local dates');
+ api.recordsReadable=false;reads=0;h.owner('B');
+ assert.ok(reads<10,'unreadable owner data is not walked');
+ api.recordsReadable=true;reads=0;h.owner('A');
+ assert.ok(reads>=100&&reads<110,'returning to the readable owner rebuilds the view');
+});

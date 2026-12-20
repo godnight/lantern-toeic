@@ -96,7 +96,13 @@ test('actual UI catalog retains all original 295 IDs, definitions and example fi
   const legacy = plain([...catalog.core,...catalog.questionWords]);
   assert.equal(legacy.length,295);
   // Baseline captured from pre-upgrade HEAD; changing this digest requires an explicit legacy-content migration.
-  assert.equal(hash(JSON.stringify(legacy)), '0e7ca976ad812f2bfc6857e510532eaa1562e075875927784f6d29dd654bb224');
+  // The shipped translation correction is an explicit compatible edition.
+  // Map exactly that one field back for the old digest, then check the live
+  // definition (including its translation) in the merged dictionary below.
+  const historical = legacy.map(row => row.id === 'v-document' &&
+    row.translation === '请保留这份文件的一份副本，以备查阅。'
+    ? {...row, translation:'请留存一份这份文件的副本，以备查阅。'} : row);
+  assert.equal(hash(JSON.stringify(historical)), '0e7ca976ad812f2bfc6857e510532eaa1562e075875927784f6d29dd654bb224');
   const byId = new Map(merged.map(w=>[w.id,w]));
   for (const original of legacy) assert.deepEqual(snapshot(byId.get(original.id)),snapshot(original));
 });
