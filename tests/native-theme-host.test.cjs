@@ -51,7 +51,9 @@ function abilityFixture(target){
     AppStorage:{setOrCreate(key,value){values.set(key,value);}},
     require(id){
       if(id==='@kit.AbilityKit')return {UIAbility:class{}};
-      if(id==='@kit.ArkUI'||id==='@kit.BasicServicesKit')return {};
+      if(id==='@kit.ArkUI')return {};
+      if(id==='@kit.BasicServicesKit')return {systemDateTime:{TimeType:{STARTUP:1},getUptime(){return 500;}}};
+      if(id==='@kit.PerformanceAnalysisKit')return {hilog:{info(){}}};
       if(id==='../theme/ThemeWindow')return {themeWindow:target};
       throw Error('unexpected import '+id);
     }},{filename:file});
@@ -60,9 +62,8 @@ function abilityFixture(target){
 
 test('six native colors match the applied CSS/TypeScript palettes',()=>{
   const r=runtime();
-  const tsSource=fs.readFileSync(path.join(ROOT,'lib/ui-theme.ts'),'utf8');
-  const js=ts.transpileModule(tsSource,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-  const exports={};vm.runInNewContext(js,{exports,require(id){if(id==='./native-theme')return {syncAppliedNativeTheme(){}};throw Error('unexpected import '+id);},Object,Array,String});
+  const {createSourceLoader}=require('./helpers/actual-source-loader.cjs');
+  const exports=createSourceLoader({root:ROOT,imports:{'./native-theme':{syncAppliedNativeTheme(){}}}}).load('lib/ui-theme.ts');
   for(const [theme,ui] of Object.entries({paper:'day',crystal:'night',hollow:'hollow',silk:'silk','whale-bay':'whale-bay','whale-moon':'whale-moon'})){
     const native=r.themeColors(theme),expected=exports.UI_THEME_PALETTES[ui];
     assert.equal(native.background.toLowerCase(),expected.canvas);

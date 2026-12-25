@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {checkDelivery, sharedIssues, themes} from '../scripts/check-release-experience.mjs';
+import {checkDelivery, sharedIssues, themes, themesForPolicy} from '../scripts/check-release-experience.mjs';
 
 const sha=data=>createHash('sha256').update(data).digest('hex');
 const identity={versionCode:30000,versionName:'test',buildId:'public-30000-0123456789abcdef'};
@@ -59,6 +59,73 @@ test('six choices include four distinct picture themes, plus day/night reset',()
   assert.deepEqual(themes.map(t=>t.choice).sort(),['crystal','hollow','paper','silk','whale-bay','whale-moon']);
   assert.equal(themes.filter(t=>t.today).length,4);
   assert.deepEqual(sharedIssues(observations()),[]);
+});
+const whalePolicy='whale-themes-only';
+function whaleObservations(){
+  const report=observations();
+  const offered=['crystal','whale-bay','whale-moon','paper'];
+  report.themePolicy=whalePolicy;
+  report.themes=report.themes.filter(row=>offered.includes(row.choice));
+  report.pageNotices=report.pageNotices.filter(row=>['fresh',...offered,'word'].includes(row.slot));
+  report.legacyThemes=['hollow','silk'].map(choice=>({
+    choice,stored:choice,profile:choice,selected:'crystal',marks:report.fresh,today:{...report.themes[0].today}
+  }));
+  return report;
+}
+test('only a matching material manifest selects four themes and six disclosure observations',()=>{
+  assert.deepEqual(themesForPolicy(whalePolicy).map(t=>t.choice),['crystal','whale-bay','whale-moon','paper']);
+  const experience=whaleObservations();
+  assert.equal(experience.pageNotices.length,6);
+  assert.deepEqual(sharedIssues(experience,whalePolicy),[]);
+  assert.ok(sharedIssues(experience).length);
+  assert.ok(sharedIssues(observations(),whalePolicy).length);
+  assert.throws(()=>themesForPolicy('unknown'));
+  const manifest=Buffer.from(JSON.stringify({themePolicy:whalePolicy})),pin=sha(manifest);
+  const {phone,overlay,files}=fixture();
+  phone.manifest=overlay.manifestSha256=experience.manifestSha256=pin;
+  overlay.experience=experience;
+  const check=bytes=>checkDelivery({...shared,manifest:{sha256:pin}},overlay,phone,name=>files.get(name),bytes);
+  assert.equal(check(manifest).passed,true);
+  assert.equal(check().passed,false);
+  assert.throws(()=>check(Buffer.from('{}')),/material manifest mismatch/);
+});
+test('the public theme check rejects missing whale art, hidden notices and destructive legacy fallback',()=>{
+  for(const breakIt of [
+    r=>delete r.themePolicy,r=>r.themes[1].choice='silk',r=>r.themes[2].reopen.decoded=false,
+    r=>r.themes[1].review.applied=false,r=>r.themes[2].today.image=null,
+    r=>delete r.pageNotices,r=>r.pageNotices.pop(),r=>r.pageNotices[2].painted=false,
+    r=>r.legacyThemes.pop(),r=>r.legacyThemes[1].choice='hollow',r=>r.legacyThemes[0].stored='crystal',
+    r=>r.legacyThemes[1].profile='crystal',r=>r.legacyThemes[0].selected='silk',
+    r=>r.legacyThemes[0].today.host='hollow',r=>r.legacyThemes[1].today.body='day',
+    r=>r.legacyThemes[1].today.image='/old.webp',r=>r.legacyThemes[0].marks=[]
+  ]){
+    const r=whaleObservations();breakIt(r);
+    assert.ok(sharedIssues(r,whalePolicy).length,String(breakIt));
+  }
+});
+test('delivery CLI reads the pinned material policy independently of the browser report',async t=>{
+  const base=await mkdtemp(path.join(tmpdir(),'lantern-policy-test-'));
+  t.after(()=>rm(base,{recursive:true,force:true}));
+  const stage=path.join(base,'public-stage'),qa=path.join(base,'synthetic-qa');
+  await mkdir(stage);
+  await mkdir(qa);
+  const manifest=JSON.stringify({themePolicy:whalePolicy}),pin=sha(manifest);
+  const {phone,files,overlay}=fixture();
+  overlay.experience=whaleObservations();
+  phone.manifest=overlay.manifestSha256=overlay.experience.manifestSha256=pin;
+  await writeFile(path.join(base,'shared-build-receipt.json'),JSON.stringify({...shared,manifest:{sha256:pin}}));
+  await writeFile(path.join(base,'native-resource-overlay.stdout.log'),JSON.stringify(overlay));
+  await writeFile(path.join(qa,'report.json'),JSON.stringify(phone));
+  for(const [name,bytes] of files)await writeFile(path.join(qa,name),bytes);
+  const cli=()=>spawnSync(process.execPath,[fileURLToPath(new URL('../scripts/check-release-experience.mjs',import.meta.url)),
+    base,qa],{encoding:'utf8',timeout:10000});
+  assert.equal(cli().status,1);
+  await writeFile(path.join(stage,'material-manifest.json'),manifest);
+  const passed=cli();
+  assert.equal(passed.status,0,passed.stderr);
+  assert.equal(JSON.parse(passed.stdout).passed,true);
+  await writeFile(path.join(stage,'material-manifest.json'),'{}');
+  assert.match(cli().stderr,/material manifest mismatch/);
 });
 test('disclosure must be single, actually visible and anchored across all themes and the word card',()=>{
   for(const bad of [{painted:false},{count:2},{visibleInline:1},{height:0},{atBottom:false},{slot:'fresh'},{text:''}]){

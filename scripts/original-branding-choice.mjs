@@ -13,6 +13,9 @@ export const FORMAL_ICON_ADAPTATION_DECISION={path:'docs/reviews/branding-202612
 export const FORMAL_ICON_DESIGN_DELIVERY={path:'art/branding/formal-20261210/delivery.json',sha256:'628fad4e1dce1bac9ce82d1cd8c0cce680be26b50265b696f59fb9a1d236bdc7'};
 export const FORMAL_ICON_SOURCE='art/branding/formal-20261210/app-icon-approved-1024-flat.png';
 export const FORMAL_ICON_ADAPTATION_FILE={path:'resources/base/media/app_icon.png',bytes:982477,sha256:'528eed2bd731ef3bea9d33b56f6444a0273ce5b46251741c7508fd0e62957aad'};
+export const LIGHTHOUSE_DECISION=Object.freeze({path:'art/branding/lighthouse-20261222/user-choice.json',sha256:'74c5ae8cb0b50719198691930a8f558b820f83401a3e50b7c499482611950285'});
+export const LIGHTHOUSE_SOURCE='art/branding/lighthouse-20261222/icon.png';
+const lighthouseSha='d4e88e32681dbcc6e3b2d900002c37aeb7b385e99dcb17132ba4f64c9db736b3';
 const canonical=value=>value&&typeof value==='object'?Array.isArray(value)?value.map(canonical):Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
 const same=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
 const check=(ok,message)=>{if(!ok)throw Error('Original branding choice: '+message);};
@@ -25,16 +28,55 @@ export function formalIconBrandingReview(){const review=originalBrandingReview()
   review.branding.adaptation={scope:'formal-harmony-desktop-size-only',width:1024,height:1024,layers:1,layeredIconVerified:false,bakedCornersRetained:true,startupUnchanged:true};
   review.branding.files[0]={...FORMAL_ICON_ADAPTATION_FILE};return review;
 }
-function selectedReview(review){return [originalBrandingReview(),formalIconBrandingReview()].find(expected=>same(review,expected));}
+export function lighthouseBrandingReview(){
+  const review=originalBrandingReview();
+  review.branding.status='user-selected-lighthouse';
+  review.branding.decision={...LIGHTHOUSE_DECISION};
+  review.branding.files=ORIGINAL_BRANDING_FILES.map(({path})=>({path,bytes:234488,sha256:lighthouseSha}));
+  return review;
+}
+
+// Only the market build opts in. Keep the prior selection intact for device
+// previews and fail on a stale or edited branding mapping before replacing it.
+export function selectLighthouseBranding(selection){
+  const [desktop,startup,login]=formalIconBrandingReview().branding.files;
+  check(same(selection?.brandingChoice,FORMAL_ICON_ADAPTATION_DECISION),'unexpected prior branding decision');
+  check(same(selection.icons,[{name:'app_icon.png',sha256:desktop.sha256},{name:'start_window_icon.png',sha256:startup.sha256}]),'unexpected prior native icons');
+  const role='login-brand';
+  check(Array.isArray(selection.images)&&same(selection.images.filter(image=>image?.role===role),[{role,sha256:login.sha256}]),'unexpected prior login image');
+  return {...selection,brandingChoice:{...LIGHTHOUSE_DECISION},
+    icons:selection.icons.map(({name})=>({name,sha256:lighthouseSha})),
+    images:selection.images.map(image=>image.role===role?{role,sha256:lighthouseSha}:image)};
+}
+
+function selectedReview(review){return [originalBrandingReview(),formalIconBrandingReview(),lighthouseBrandingReview()].find(expected=>same(review,expected));}
 
 export function selectedNativeBrandingSource(member,review){
   check(ORIGINAL_BRANDING_FILES.slice(0,2).some(row=>row.path===member),'unknown native branding member');
   check(review===undefined||!!selectedReview(review),'review status or scope changed');
+  if(same(review,lighthouseBrandingReview()))return LIGHTHOUSE_SOURCE;
   return same(review,formalIconBrandingReview())&&member===FORMAL_ICON_ADAPTATION_FILE.path?FORMAL_ICON_SOURCE:'harmony/AppScope/'+member;
+}
+
+export function selectedLoginBrandingSource(review){
+  check(review===undefined||!!selectedReview(review),'review status or scope changed');
+  return same(review,lighthouseBrandingReview())?LIGHTHOUSE_SOURCE:'public/icons/login-approved.png';
 }
 
 export async function readOriginalBrandingChoice(io,pin){
   if(pin===undefined)return undefined;
+  if(same(pin,LIGHTHOUSE_DECISION)){
+    const bytes=await io.bytes(LIGHTHOUSE_DECISION.path);
+    check(createHash('sha256').update(bytes).digest('hex')===LIGHTHOUSE_DECISION.sha256,'lighthouse decision bytes changed');
+    const choice=JSON.parse(bytes),review=lighthouseBrandingReview();
+    check(choice.render.path===LIGHTHOUSE_SOURCE&&choice.render.sha256===lighthouseSha&&
+      same(choice.packaged,review.branding.files.map(row=>row.path)),'lighthouse choice and packaged members differ');
+    for(const expected of [choice.source,choice.render,...choice.archives]){
+      const original=await io.bytes(expected.path);
+      check(original.length===expected.bytes&&createHash('sha256').update(original).digest('hex')===expected.sha256,'lighthouse source changed: '+expected.path);
+    }
+    return review;
+  }
   const adapted=same(pin,FORMAL_ICON_ADAPTATION_DECISION);
   check(adapted||same(pin,ORIGINAL_BRANDING_DECISION),'only the fixed user decision is accepted');
   for(const expected of adapted?[pin,ORIGINAL_BRANDING_DECISION,FORMAL_ICON_DESIGN_DELIVERY,{path:'public/icons/login-approved.png',sha256:ORIGINAL_BRANDING_FILES[2].sha256}]:[pin]){
@@ -53,6 +95,11 @@ export function validateOriginalBrandingReview(review,files,channel,aiMetadata){
   check(channel==='public-release'&&!!selected,'review status or scope changed');
   for(const expected of selected.branding.files){
     const matching=files.filter(row=>row.path===expected.path);
+    if(selected.branding.status==='user-selected-lighthouse'){
+      check(matching.length===1&&same(matching[0],expected),'missing or changed exact lighthouse member: '+expected.path);
+      check(!aiMetadata?.derivations?.some(row=>row.path===expected.path)&&!aiMetadata?.unresolved?.some(row=>row.path===expected.path),'unexpected lighthouse image metadata');
+      continue;
+    }
     const derivative=aiMetadata?.derivations?.find(row=>row.path===expected.path&&row.originalSha256===expected.sha256&&row.originalBytes===expected.bytes&&row.mime==='image/png'&&row.invariants?.c2paChunksPreserved===true&&row.invariants?.c2paSignatureRevalidated===false&&/^[a-f0-9]{64}$/.test(row.invariants?.nonXmpChunksSha256));
     check(matching.length===1&&(same(matching[0],expected)||derivative&&same(matching[0],{path:expected.path,bytes:derivative.bytes,sha256:derivative.sha256})),'missing or changed exact branding member: '+expected.path);
   }

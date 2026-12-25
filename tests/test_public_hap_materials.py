@@ -87,6 +87,62 @@ class PublicHapMaterialTests(unittest.TestCase):
         self.write_manifest()
         self.assertEqual(self.check(self.app, fixture=False)['channel'], 'public-release')
 
+    def test_public_whale_policy_requires_the_complete_case_sensitive_26_path_set(self):
+        inventory = json.loads((SCRIPT.parents[2] / 'content/harmony-theme-scenes.json').read_bytes())
+        scenes = ['resources/rawfile/web' + row['url'] for row in inventory['images']
+                  if row['url'].startswith('/images/whale-')]
+        self.assertEqual(len(scenes), 26)
+        data = {**DATA, **{path: b'scene fixture' for path in reversed(scenes)}}
+        self.make_hap([*data.items(), ('module.json', MODULE)])
+        rows = [{'path': name, 'bytes': len(value), 'sha256': sha(value)} for name, value in data.items()]
+        self.document.update(channel='public-release', themePolicy='whale-themes-only', files=rows)
+        self.write_manifest()
+        self.assertEqual(self.check(self.hap, fixture=False)['verifiedFiles'], len(data))
+        for change in [
+            dict(channel='isolated-build-test'), dict(themePolicy='unknown'), dict(themePolicy=None),
+            dict(files=rows[:-1]),
+            dict(files=[*rows[:-1], dict(rows[-1], path=scenes[0].upper().replace('RESOURCES/RAWFILE/WEB/', 'resources/rawfile/web/'))]),
+            *[dict(files=[*rows, dict(rows[-1], path='resources/rawfile/web/' + extra)])
+              for extra in ('design-r1/silk-home.webp', 'phase2-theme/unlisted.png', 'Images/excess.webp')],
+        ]:
+            original = self.document
+            self.document = {**original, **change}
+            self.write_manifest()
+            with self.assertRaisesRegex(ValueError, 'theme'):
+                self.check(self.hap)
+            self.document = original
+
+    def test_lighthouse_uses_exact_vector_export_for_each_slot_and_no_inherited_ai_metadata(self):
+        review = json.loads(json.dumps(materials.LIGHTHOUSE_BRANDING_REVIEW))
+        decision = review['branding']['decision']
+        choice = (SCRIPT.parents[2] / decision['path']).read_bytes()
+        self.assertEqual(sha(choice), decision['sha256'])
+        png = (SCRIPT.parents[2] / json.loads(choice)['render']['path']).read_bytes()
+        names = [row['path'] for row in review['branding']['files']]
+        self.assertEqual(names, [ICON, SPLASH, 'resources/rawfile/web/icons/login-approved.png'])
+        data = {**DATA, **{name: png for name in names}}
+        self.make_hap([*data.items(), ('module.json', MODULE)])
+        rows = [{'path': name, 'bytes': len(value), 'sha256': sha(value)} for name, value in data.items()]
+        self.document.update(channel='public-release', materialReview=review, files=rows)
+        self.write_manifest()
+        self.assertEqual(self.check(self.app, fixture=False)['materialReview'], review)
+        for name in names:
+            self.document['files'] = [dict(row, sha256='0' * 64) if row['path'] == name else row for row in rows]
+            self.write_manifest()
+            with self.assertRaisesRegex(ValueError, 'lighthouse'):
+                self.check(self.app, fixture=False)
+            self.document['files'] = rows
+            self.document['aiMetadata'] = dict(schemaVersion=1, kind='exact-ai-metadata-derivations',
+                                               c2paSignaturesRevalidated=False, derivations=[], unresolved=[{'path': name}])
+            self.write_manifest()
+            with self.assertRaisesRegex(ValueError, 'lighthouse'):
+                self.check(self.app, fixture=False)
+            del self.document['aiMetadata']
+        decision['sha256'] = '0'*64
+        self.write_manifest()
+        with self.assertRaisesRegex(ValueError, 'materialReview'):
+            self.check(self.hap, fixture=False)
+
     def original_branding_fixture(self):
         root = SCRIPT.parents[2]
         rows = [

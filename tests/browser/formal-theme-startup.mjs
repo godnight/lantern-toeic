@@ -7,7 +7,7 @@ import {existsSync, readFileSync} from 'node:fs';
 import path from 'node:path';
 import {chromium} from 'playwright';
 import native from '../helpers/native-auth-host-runtime.cjs';
-import {themes, sharedIssues} from '../../scripts/check-release-experience.mjs';
+import {themesForPolicy, sharedIssues} from '../../scripts/check-release-experience.mjs';
 
 const origin='https://lantern.local';
 const user={id:'usr_cccccccc-3333-4333-8333-333333333333',username:'release_fixture'};
@@ -15,11 +15,11 @@ const button=(scope,name)=>scope.getByRole('button',{name,exact:true});
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json',
   '.png':'image/png','.webp':'image/webp','.jpg':'image/jpeg','.svg':'image/svg+xml','.woff2':'font/woff2','.mp3':'audio/mpeg'};
 
-function nativeSession(){
+function nativeSession(signedIn=true){
   const capabilities={passwordLogin:true,phoneLogin:false,passwordRecovery:false,cloudSync:false};
-  return native.hostRuntime({initialToken:'c'.repeat(64),dispatch:async url=>{
+  return native.hostRuntime({initialToken:signedIn?'c'.repeat(64):undefined,dispatch:async url=>{
     switch(new URL(url).pathname){
-      case '/api/auth/session':return native.response(200,{user,capabilities,session:{version:2,remainingMs:3600000}});
+      case '/api/auth/session':return !signedIn?native.response(401,{code:'unauthenticated'}):native.response(200,{user,capabilities,session:{version:2,remainingMs:3600000}});
       case '/api/auth/providers':return native.response(200,{huaweiLogin:false,huaweiBinding:false});
       case '/api/auth/phone/status':return native.response(200,{capabilities:{phoneLogin:false,phoneBinding:false}});
       default:throw Error('Unexpected auth endpoint in formal QA');
@@ -117,7 +117,45 @@ async function pageNotice(page,slot){
   },slot);
 }
 
-async function exercise(ctx,host,report){
+async function preview(page,name){
+  const dir=process.env.LANTERN_PUBLIC_PREVIEW_DIR;
+  if(dir)await page.screenshot({path:path.join(dir,name+'.png'),animations:'disabled'});
+}
+
+async function checkBrand(page,selector){
+  const logo=page.locator(selector);
+  await logo.waitFor();
+  const brand=await logo.evaluate(async img=>{
+    await img.decode();
+    return {url:new URL(img.currentSrc).pathname,width:img.naturalWidth,height:img.naturalHeight};
+  });
+  assert.deepEqual(brand,{url:'/icons/login-approved.png',width:1024,height:1024});
+  return brand;
+}
+
+async function checkNewLogin(ctx,report){
+  const login=nativeSession(false);
+  const page=await ctx.newPage();
+  try{
+    page.setDefaultTimeout(15000);
+    page.on('pageerror',err=>report.errors.push(err.message));
+    await page.exposeBinding('qaAuth',async({frame},raw)=>{
+      assert.equal(frame,page.mainFrame());
+      assert.equal(new URL(frame.url()).origin,origin);
+      login.setFrame(frame.url());
+      return login.invoke(JSON.parse(raw));
+    });
+    await page.addInitScript(observe,{cover:false});
+    await page.goto(origin);
+    await page.waitForFunction(()=>!!window.__LANTERN_HARMONY__?.onAppState);
+    await page.evaluate(()=>window.__LANTERN_HARMONY__.onAppState(true));
+    await page.getByRole('heading',{name:'登录微光英语',exact:true}).waitFor();
+    report.loginBrand=await checkBrand(page,'img.login-simple-brand');
+    await preview(page,'login');
+  }finally{await page.close();login.dispose();}
+}
+
+async function exercise(ctx,host,report,themes){
   let page,active=false;
   const foreground=host.host.active;
   host.host.active=()=>active&&foreground();
@@ -153,6 +191,10 @@ async function exercise(ctx,host,report){
   };
   await open();
   report.fresh=await marks();
+  if(report.loginBrand){
+    report.headerBrand=await checkBrand(page,'.workspace-mobile-brand:visible img, .workspace-brand:visible img');
+    await preview(page,'today');
+  }
   report.pageNotices?.push(await pageNotice(page,'fresh'));
   for(const {choice,token} of themes){
     await nav(page,'主题');
@@ -163,6 +205,7 @@ async function exercise(ctx,host,report){
     await card.click();
     await page.waitForFunction(t=>document.body.dataset.uiTheme===t&&document.documentElement.dataset.uiTheme===t,token);
     await choices.locator('[data-theme-choice="'+choice+'"][aria-pressed=true]').waitFor();
+    if(report.loginBrand&&choice==='paper')await preview(page,'themes');
     const row={choice,selected:await choices.locator('[aria-pressed=true]').count(),
       picker:await appearance(page,'[data-theme-choice="'+choice+'"] .v041-theme-thumb')};
     await nav(page,'今日');
@@ -176,6 +219,37 @@ async function exercise(ctx,host,report){
     row.reopen=await appearance(page,'[data-scene=todayRest]');
     row.marks=await marks();
     report.themes.push(row);
+  }
+  if(report.themePolicy==='whale-themes-only'){
+    // Use the actual profile just saved by the picker. Change only its old ID
+    // in the two local mirrors, then reopen through the ordinary account host.
+    const key='lantern-v1-'+user.id;
+    report.legacyThemes=[];
+    for(const choice of ['hollow','silk']){
+      await page.evaluate(({key,choice})=>{
+        const snapshot=JSON.parse(localStorage.getItem(key));
+        const profile=JSON.parse(localStorage.getItem(key+':profile'));
+        snapshot.data.profile.theme=choice;
+        profile.theme=choice;
+        localStorage.setItem(key,JSON.stringify(snapshot));
+        localStorage.setItem(key+':profile',JSON.stringify(profile));
+      },{key,choice});
+      await open();
+      await page.waitForFunction(()=>document.body.dataset.uiTheme==='night'&&window.qaTheme==='crystal');
+      const today=await appearance(page,'[data-scene=todayRest]');
+      await nav(page,'主题');
+      const choices=page.getByRole('group',{name:'界面主题'});
+      await choices.waitFor();
+      const ids=await choices.locator('[data-theme-choice]').evaluateAll(nodes=>nodes.map(el=>el.dataset.themeChoice));
+      assert.deepEqual(ids.sort(),themes.map(t=>t.choice).sort());
+      const selected=await choices.locator('[aria-pressed=true]').getAttribute('data-theme-choice');
+      const saved=await page.evaluate(key=>({
+        stored:JSON.parse(localStorage.getItem(key)).data.profile.theme,
+        profile:JSON.parse(localStorage.getItem(key+':profile')).theme
+      }),key);
+      report.legacyThemes.push({choice,...saved,selected,today,marks:await marks()});
+    }
+    await nav(page,'今日');
   }
   // Existing plan, real primary action. Touch only this throwaway owner's UI.
   await button(page,'制定单词计划').scrollIntoViewIfNeeded();
@@ -210,8 +284,9 @@ async function exercise(ctx,host,report){
 }
 
 export async function inspectFormalStage(stage,manifest,manifestSha256){
+  const themes=themesForPolicy(manifest.themePolicy);
   const members=new Map(manifest.files.map(row=>[row.path,row]));
-  const report={manifestSha256,themes:[],errors:[],scope:'formal-stage-chromium-synthetic-owner'};
+  const report={manifestSha256,themePolicy:manifest.themePolicy,themes:[],errors:[],scope:'formal-stage-chromium-synthetic-owner'};
   if(['theme-device-qa','public-release'].includes(manifest.channel))report.pageNotices=[];
   const cache=new Map();
   const imagePins=new Map();
@@ -246,7 +321,8 @@ export async function inspectFormalStage(stage,manifest,manifestSha256){
         return route.fulfill({status:404,body:''});
       }
     });
-    await exercise(ctx,host,report);
+    if(manifest.materialReview?.branding?.status==='user-selected-lighthouse')await checkNewLogin(ctx,report);
+    await exercise(ctx,host,report,themes);
     await ctx.close();
     for(const row of report.themes){
       for(const state of [row.picker,row.today,row.review,row.reopen]){
@@ -255,6 +331,6 @@ export async function inspectFormalStage(stage,manifest,manifestSha256){
       }
     }
   }finally{host?.dispose();await browser.close();}
-  report.issues=sharedIssues(report);
+  report.issues=sharedIssues(report,manifest.themePolicy);
   return report;
 }

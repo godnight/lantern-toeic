@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
+import {whaleSceneModule} from './whale-scenes.mjs';
 import {gzipSync} from 'node:zlib';
 import {withLaunchScreen} from '../launch-screen.mjs';
 import postcss from 'postcss';
@@ -135,7 +136,11 @@ export function publicCoursePlugin(root,input,identity,pack=false){
   const projected=new Map([
     ['lib/build-capabilities',{ONLINE_LEARNING_ASSISTANT_ENABLED:FORMAL_HARMONY_CAPABILITIES.onlineLearningAssistant}],
     ['content/exam-remedy/internal-reading-grants.json',{default:[]}],
-    ['lib/public-course-edition',{INCLUDE_THEME_ART:false,PUBLIC_COURSE_EDITION:{wordCount:input.words.length,attributions:input.attributions,hasLoginBrand:input.brand,...(input.themeScenes?{hasThemeScenes:true}:{}),hasCompleteVocabularyPlans:hasCompleteVocabularyPlans(input.wordProjection),hasDiscoveryContent}}],
+    ['lib/public-course-edition',{INCLUDE_THEME_ART:false,PUBLIC_COURSE_EDITION:{wordCount:input.words.length,attributions:input.attributions,hasLoginBrand:input.brand,...(input.themeScenes?{hasThemeScenes:true}:{}),...(input.whaleThemesOnly?{whaleThemesOnly:true}:{}),hasCompleteVocabularyPlans:hasCompleteVocabularyPlans(input.wordProjection),hasDiscoveryContent}}],
+    ...(input.whaleThemesOnly?[['lib/private-theme-copy',{
+      GAME_THEME_META:{hollow:{name:'夜间',description:'',game:false,colorScheme:'dark'},silk:{name:'夜间',description:'',game:false,colorScheme:'dark'}},
+      PRIVATE_BRAND:{},PRIVATE_THEME_CREDIT:''
+    }]]:[]),
     ...(!input.themeScenes?[['app/learn/theme-art',{ASSETS:{}}]]:[]),
     ['public/build-identity.json',{default:identity}],
     ['public/audio/ear-listening/catalog.json',{default:input.earCatalog}],
@@ -175,7 +180,11 @@ export function publicCoursePlugin(root,input,identity,pack=false){
     if(name==='app/learn/theme-art')exports.push('export const sceneAsset=()=>null,foregroundSceneAsset=()=>null;');
     modules.set(name,header+exports.join('\n'));
   }
+  if(input.whaleThemesOnly&&!input.themeScenes)throw Error('Whale themes require the reviewed scene inventory');
   return {name:'public-product-inputs',setup(builder){
+    if(input.whaleThemesOnly)builder.onLoad({filter:/[\\/]app[\\/]learn[\\/]theme-art\.ts$/},async()=>({
+      loader:'js',contents:await whaleSceneModule(root)
+    }));
     builder.onResolve({filter:/^lantern-public-inputs$/},()=>({path:'selection',namespace:'course-data'}));
     builder.onLoad({filter:/.*/,namespace:'course-data'},()=>({loader:'js',contents:selection,resolveDir:root}));
     if(pack){
@@ -217,10 +226,10 @@ export function publicCoursePlugin(root,input,identity,pack=false){
   }};
 }
 
-export async function buildPublicFrontend({root,questions,words,wordProjection,clips=[],images=[],attributions=[],earCatalog={schemaVersion:1,playlists:[]},dailyCourse={reading:null,listening:null,tracks:[]},compatibleCatalogs=[],activeQuestionIds,bundledExams=[],aiProvenance,themeScenes=false,pageNotice=false,sceneNotice=false}){
+export async function buildPublicFrontend({root,questions,words,wordProjection,clips=[],images=[],attributions=[],earCatalog={schemaVersion:1,playlists:[]},dailyCourse={reading:null,listening:null,tracks:[]},compatibleCatalogs=[],activeQuestionIds,bundledExams=[],aiProvenance,themeScenes=false,whaleThemesOnly=false,pageNotice=false,sceneNotice=false}){
   if(sceneNotice&&(!pageNotice||!themeScenes))throw Error('Theme notice requires the disclosed scene edition');
   root=path.resolve(root);
-  const input={...projectPublicCourse(questions,words,clips,images,dailyCourse,activeQuestionIds,wordProjection),wordProjection,attributions,earCatalog,dailyCourse,compatibleCatalogs,activeQuestionIds,bundledExams,themeScenes,...(aiProvenance?{aiProvenance}:{})};
+  const input={...projectPublicCourse(questions,words,clips,images,dailyCourse,activeQuestionIds,wordProjection),wordProjection,attributions,earCatalog,dailyCourse,compatibleCatalogs,activeQuestionIds,bundledExams,themeScenes,whaleThemesOnly,...(aiProvenance?{aiProvenance}:{})};
   const {app}=JSON.parse(await readFile(path.join(root,'harmony/AppScope/app.json5'),'utf8'));
   const marker='LAN_PUBLIC_PRODUCT_BUILD_FINGERPRINT';
   const identity={buildId:marker,versionName:app.versionName,versionCode:app.versionCode};

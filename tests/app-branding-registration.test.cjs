@@ -26,7 +26,13 @@ test('native launcher and ability still resolve the shared label without changin
   const module=read('harmony/entry/src/main/module.json5').module;
   const strings=read('harmony/AppScope/resources/base/element/string.json').string;
   assert.equal(app.bundleName,'com.lantern.toeic');
-  assert.equal(app.versionCode,20081);
+  assert.equal(app.versionName,read('release-manifest.json').version);
+  assert.equal(app.versionCode,20099);
+  const rendered=render(AboutSettings,{version:app.versionName,versionCode:app.versionCode,buildId:'fixture',nativeMode:true,onSources(){},onInstall(){}});
+  assert.ok(rendered.includes('v'+app.versionName+' / '+app.versionCode));
+  assert.equal(app.icon,'$media:app_icon');
+  assert.equal(module.abilities[0].icon,app.icon);
+  assert.equal(module.abilities[0].startWindowIcon,'$media:start_window_icon');
   assert.equal(app.label,'$string:app_name');
   assert.equal(module.abilities[0].label,app.label);
   assert.equal(strings.find(item=>item.name==='app_name').value,'微光英语');
@@ -45,15 +51,16 @@ test('Web About keeps its own version presentation while sharing filing informat
   assert.doesNotMatch(html,/构建标识/);
   assertRegistration(html);
 });
-test('About reports the unopened update channel without inventing a link or a successful check',()=>{
+test('About offers an idle native update check and keeps the web channel closed without reporting success',()=>{
   for(const nativeMode of [true,false]){
     const html=render(AboutSettings,{version:'0.4.10-preview',versionCode:20081,buildId:'fixture',nativeMode,onSources(){},onInstall(){}});
-    const state=nativeMode?'官方更新尚未开放':'版本检查尚未开放';
+    const state=nativeMode?'<div class="v040-native-update"><button type="button">检查更新</button></div>':'版本检查尚未开放';
     assert.ok(html.includes('<div><dt>应用更新</dt><dd>'+state+'</dd></div>'));
     assert.match(html,/v0\.4\.10-preview/);
     assert.equal(html.includes('20081'),nativeMode);
-    assert.doesNotMatch(html,/已是最新版本|新版本已准备好|前往应用市场|检查更新/);
-    assert.doesNotMatch(html,/<(?:button|a)\b[^>]*>[^<]*(?:更新|检查)/);
+    assert.doesNotMatch(html,/已是最新版本|新版本已准备好|前往应用市场|发现新版本|查看更新|正在检查/);
+    assert.equal((html.match(/<button\b[^>]*>[^<]*(?:更新|检查)/g)??[]).length,nativeMode?1:0);
+    assert.doesNotMatch(html,/<a\b[^>]*>[^<]*(?:更新|检查)/);
   }
 });
 for(const kind of ['privacy','terms','support'])test(`public ${kind} page exposes filing information without account or native access`,()=>{

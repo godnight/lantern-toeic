@@ -7,13 +7,14 @@ import {lstat,mkdir,readFile,readdir,realpath,writeFile} from 'node:fs/promises'
 import path from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath,pathToFileURL} from 'node:url';
+import {PUBLIC_THEME_POLICY,selectWhaleScenes,verifyScenePolicy} from './public-theme-policy.mjs';
 import {selectThemeScenes} from './select-theme-scenes.mjs';
 import {createSourceReader} from './public-materials-preflight.mjs';
 import {selectPublicInputs} from './select-public-release-inputs.mjs';
 import {selectEarListeningInputs} from './select-ear-listening.mjs';
 import {readPublicVocabularyInputs} from './public-vocabulary-inputs.mjs';
 import {selectPublicExamInputs} from './select-public-exams.mjs';
-import {validateOriginalBrandingReview} from './original-branding-choice.mjs';
+import {validateOriginalBrandingReview,selectLighthouseBranding} from './original-branding-choice.mjs';
 import {prepareAiReleaseMetadata,validateAiDerivations} from './ai-release-metadata.mjs';
 import {verifyAiMediaDerivation} from './aigc-media-metadata.mjs';
 import {FORMAL_HARMONY_CAPABILITIES,FORMAL_NATIVE_CAPABILITIES_SOURCE,NATIVE_CAPABILITIES_PATH} from './release-capabilities.mjs';
@@ -50,6 +51,7 @@ export async function verifyPublicStage(directory,expectedSha){
   const manifest=JSON.parse(bytes);
   files.delete('material-manifest.json');
   if(JSON.stringify(inventory(files))!==JSON.stringify(manifest.files))throw Error('Unexpected, missing or changed staged member');
+  verifyScenePolicy(manifest);
   if(manifest.aiMetadata!==undefined){
     if(manifest.channel!=='public-release')throw Error('AI metadata requires the admitted public release channel');
     validateAiDerivations(manifest.aiMetadata,manifest.files);
@@ -101,10 +103,11 @@ export async function exportNativeResourceOverlay(stage,manifestSha256,destinati
 
 // Test fixtures have a different channel in both the external and embedded
 // manifests. The operator CLI accepts only the repository's release selection.
-export async function selectPublicReleaseData({qualificationSelection}={}){
+export async function selectPublicReleaseData({qualificationSelection,market=false}={}){
   const qualification=qualificationSelection!==undefined;
   const io=await createSourceReader(root);
-  const selection=qualification?qualificationSelection:await io.json(selectionFile);
+  const baseSelection=qualification?qualificationSelection:await io.json(selectionFile);
+  const selection=market&&!qualification?selectLighthouseBranding(baseSelection):baseSelection;
   if(!Array.isArray(selection.questions)||!selection.questions.length)throw Error('正式课程选择为空；未编译或写入发布输入。');
   const ledger=qualification?{assets:[]}:await io.json('content/formal-materials-approvals.json');
   if(!qualification&&(ledger.schemaVersion!==1||!Array.isArray(ledger.assets)))throw Error('Unsupported public approval ledger');
@@ -131,7 +134,15 @@ export async function selectPublicReleaseData({qualificationSelection}={}){
   return {data,selection,channel:qualification?'isolated-build-test':'public-release'};
 }
 export async function buildPublicReleaseStage({directory,qualificationSelection}){
-  const {data,selection,channel}=await selectPublicReleaseData({qualificationSelection});
+  const {data,selection,channel}=await selectPublicReleaseData({qualificationSelection,market:true});
+  // Apply only after the complete pinned source inventory and its review are verified.
+  // Device previews and private clients retain the original scene table.
+  if(channel==='public-release'&&data.themeScenes){
+    const scenes=selectWhaleScenes(data.themeScenes);
+    for(const key of data.themeScenes.keys())if(!scenes.has(key))data.assets.delete(key);
+    data.themeScenes=scenes;
+    data.themePolicy=PUBLIC_THEME_POLICY;
+  }
   return writeStage(directory,data,selection,channel);
 }
 
@@ -204,7 +215,7 @@ async function writeStage(directory,data,selection,channel){
     if(!data.aiProvenance?.assets[name.slice(web.length-1)]?.image)throw Error('Missing reviewed theme image provenance: '+name);
   }
   const {buildPublicFrontend}=await import('../mobile/public-release/build.mjs');
-  const compiled=await buildPublicFrontend({root,questions:data.questions,activeQuestionIds:data.activeQuestionIds,words:data.words,wordProjection:data.wordProjection,clips:data.clips,images:data.images,attributions:data.attributions,earCatalog:data.earCatalog,dailyCourse:data.dailyCourse,compatibleCatalogs:data.compatibleCatalogs,bundledExams:data.bundledExams,aiProvenance:data.aiProvenance,pageNotice:channel==='public-release',...(data.themeScenes?{themeScenes:true,sceneNotice:true}:{})});
+  const compiled=await buildPublicFrontend({root,questions:data.questions,activeQuestionIds:data.activeQuestionIds,words:data.words,wordProjection:data.wordProjection,clips:data.clips,images:data.images,attributions:data.attributions,earCatalog:data.earCatalog,dailyCourse:data.dailyCourse,compatibleCatalogs:data.compatibleCatalogs,bundledExams:data.bundledExams,aiProvenance:data.aiProvenance,pageNotice:channel==='public-release',...(data.themeScenes?{themeScenes:true,sceneNotice:true,whaleThemesOnly:data.themePolicy===PUBLIC_THEME_POLICY}:{})});
   const files=new Map();
   for(const [name,bytes] of compiled){
     if(name!=='index.html'&&!/^assets\/[A-Za-z0-9_.-]+\.(?:js|css)$/.test(name))throw Error('Unexpected compiler output: '+name);
@@ -217,7 +228,7 @@ async function writeStage(directory,data,selection,channel){
   addFile(files,web+'bundle-manifest.json',encode({schemaVersion:1,platform:'HarmonyOS',channel,selectionSha256:sha256(encode(selection)),nativeBuildVerified:false,...(materialReview?{materialReview}:{}),...(aiMetadata?{aiMetadata}:{}),files:webFiles}));
   const names=[...files.keys()].map(name=>name.toLowerCase());
   if(new Set(names).size!==names.length)throw Error('Case-insensitive member collision');
-  const manifest={schemaVersion:1,channel,readyForRelease:false,...(materialReview?{materialReview}:{}),...(aiMetadata?{aiMetadata}:{}),files:inventory(files)};
+  const manifest={schemaVersion:1,channel,readyForRelease:false,...(data.themePolicy?{themePolicy:data.themePolicy}:{}),...(materialReview?{materialReview}:{}),...(aiMetadata?{aiMetadata}:{}),files:inventory(files)};
   await mkdir(destination);
   for(const [relative,bytes] of files){
     const filename=path.join(destination,relative);

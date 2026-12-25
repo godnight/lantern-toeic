@@ -1,7 +1,7 @@
 // Release QA. No live HDC calls. Only aggregate redacted reports are read here.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {existsSync, readFileSync} from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -16,12 +16,20 @@ export const themes=[
   {choice:'paper',token:'day',color:'rgb(245, 245, 245)'}
 ];
 
+export function themesForPolicy(policy){
+  if(policy===undefined)return themes;
+  assert.equal(policy,'whale-themes-only','unknown material theme policy');
+  return themes.filter(t=>['crystal','paper','whale-bay','whale-moon'].includes(t.choice));
+}
+
 function validMarks(marks,label){
   return Array.isArray(marks)&&marks.length===1&&marks[0]?.ready===true&&marks[0].inCourse===true&&marks[0].label===label&&marks[0].covered===false;
 }
 
-export function sharedIssues(report){
+export function sharedIssues(report,themePolicy){
   const issues=[];
+  const expected=themesForPolicy(themePolicy);
+  if(report.themePolicy!==themePolicy)issues.push('theme policy differs from material manifest');
   if(report.scope!=='formal-stage-chromium-synthetic-owner'||!Array.isArray(report.errors)||report.errors.length)issues.push('page or resource error');
   if(!validMarks(report.fresh,'制定单词计划')||!validMarks(report.existing,'开始背词')||report.openedCard!==true)issues.push('today action not proven');
   // Opening the card in the preceding step can create a resumable group. The
@@ -29,16 +37,27 @@ export function sharedIssues(report){
   if(!Array.isArray(report.covered)||report.covered.length!==0||report.unblocked!==true||!Array.isArray(report.afterCover)||
     !['开始背词','继续背词'].includes(report.unblockedAction)||
     (report.afterCover.length&&!validMarks(report.afterCover,report.unblockedAction)))issues.push('covered or premature startup marker');
-  if(report.themes?.length!==themes.length)issues.push('incomplete theme coverage');
-  if(report.pageNotices!==undefined){
-    const rows=report.pageNotices,slots=['fresh',...themes.map(t=>t.choice),'word'];
+  if(report.themes?.length!==expected.length)issues.push('incomplete theme coverage');
+  if(themePolicy==='whale-themes-only'){
+    const rows=report.legacyThemes;
+    const night=expected.find(t=>t.choice==='crystal');
+    if(!Array.isArray(rows)||rows.length!==2||!['hollow','silk'].every(choice=>{
+      const row=rows.find(r=>r?.choice===choice),view=row?.today;
+      return row?.stored===choice&&row.profile===choice&&row.selected==='crystal'&&
+        validMarks(row.marks,'制定单词计划')&&view?.visible===true&&view.host==='crystal'&&
+        view.body===night.token&&view.html===night.token&&view.color===night.color&&
+        view.scene==='neutral-crystal'&&!view.image&&!view.backdrop&&!view.background&&!view.applied;
+    }))issues.push('missing or destructive legacy theme fallback');
+  }
+  if(report.pageNotices!==undefined||themePolicy==='whale-themes-only'){
+    const rows=report.pageNotices,slots=['fresh',...expected.map(t=>t.choice),'word'];
     if(!Array.isArray(rows)||rows.length!==slots.length||slots.some(slot=>!rows.some(r=>
       r?.slot===slot&&r.count===1&&r.markers>0&&r.visibleInline===0&&
       r.text==='本页部分内容由 AI 生成'&&r.font>=12&&r.height>=27&&r.atBottom===true&&r.painted===true)))
       issues.push('missing, hidden or repeated page disclosure');
   }
   const artwork=new Map();
-  for(const t of themes){
+  for(const t of expected){
     const row=report.themes?.find(r=>r.choice===t.choice);
     const fail=reason=>issues.push(t.choice+' '+reason);
     if(!row||row.selected!==1){fail('selection');continue;}
@@ -122,12 +141,19 @@ export function coldStartResult(shared,phone,readSample){
     passed:maxMs<=2000&&launches.every(s=>s.app<=2000)};
 }
 
-export function checkDelivery(shared,overlay,phone,readSample){
+export function checkDelivery(shared,overlay,phone,readSample,materialBytes){
   const cold=coldStartResult(shared,phone,readSample);
   const {experience}=overlay;
   assert(overlay.channel==='public-release'&&overlay.manifestSha256===shared.manifest.sha256&&
     experience?.manifestSha256===shared.manifest.sha256&&experience.buildId===shared.buildId,'no same-build formal theme and startup result');
-  const issues=sharedIssues(experience);
+  // A shortened report cannot select the four-theme contract. Only the exact
+  // staged manifest pinned by both the shared build and device may do so.
+  let themePolicy;
+  if(materialBytes!==undefined){
+    assert.equal(sha256(materialBytes),shared.manifest.sha256,'material manifest mismatch');
+    themePolicy=JSON.parse(materialBytes).themePolicy;
+  }
+  const issues=sharedIssues(experience,themePolicy);
   if(shared.versionCode>=20097&&experience.pageNotices===undefined)issues.push('missing page disclosure observations');
   if(!cold.passed)issues.push('ordinary cold start exceeds 2000 ms');
   return {buildId:shared.buildId,cold,issues,passed:issues.length===0};
@@ -137,9 +163,10 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   try{
     const [prepared,phone]=process.argv.slice(2);
     assert(process.argv.length===4,'Usage: node scripts/check-release-experience.mjs PREPARED_DIR PHONE_QA_DIR');
+    const manifest=path.join(prepared,'public-stage','material-manifest.json');
     const result=checkDelivery(read(path.join(prepared,'shared-build-receipt.json')),
       read(path.join(prepared,'native-resource-overlay.stdout.log')),read(path.join(phone,'report.json')),
-      name=>readFileSync(path.join(phone,name)));
+      name=>readFileSync(path.join(phone,name)),existsSync(manifest)?readFileSync(manifest):undefined);
     console.log(JSON.stringify(result));
     if(!result.passed)process.exitCode=1;
   }catch(error){console.error(error.message);process.exitCode=1;}

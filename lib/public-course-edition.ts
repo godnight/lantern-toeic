@@ -7,6 +7,8 @@ export const PUBLIC_COURSE_EDITION:{
   hasLoginBrand:boolean;
   /** Exact selected scene inventory; never enables private icons or login art. */
   hasThemeScenes?:boolean;
+  /** Limit choices in this Harmony edition without migrating stored preferences. */
+  whaleThemesOnly?:boolean;
   /** Build-derived complete vocabulary and current recording coverage. */
   hasCompleteVocabularyPlans?:boolean;
   /** Only entries admitted into this build count, never private cached feeds. */

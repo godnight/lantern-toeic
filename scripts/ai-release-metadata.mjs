@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {labelAiMedia,validateAigc} from './aigc-media-metadata.mjs';
-import {FORMAL_ICON_ADAPTATION_DECISION,FORMAL_ICON_DESIGN_DELIVERY,FORMAL_ICON_ADAPTATION_FILE,ORIGINAL_BRANDING_FILES,readOriginalBrandingChoice,validateOriginalBrandingReview} from './original-branding-choice.mjs';
+import {FORMAL_ICON_ADAPTATION_DECISION,FORMAL_ICON_DESIGN_DELIVERY,FORMAL_ICON_ADAPTATION_FILE,ORIGINAL_BRANDING_FILES,LIGHTHOUSE_DECISION,readOriginalBrandingChoice,validateOriginalBrandingReview} from './original-branding-choice.mjs';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const canonical=v=>v===null||typeof v!=='object'?JSON.stringify(v):Array.isArray(v)?'['+v.map(canonical).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}';
 const digest=v=>sha(canonical(v)),web='resources/rawfile/web';
@@ -31,9 +31,23 @@ export async function prepareAiReleaseMetadata({root,data,channel}){
   const audio=await readRegistry(root,'content/ai-label-audio-provenance.json','exact-ai-audio-source-registry');
   const content=await readRegistry(root,'content/ai-label-content-provenance.json','exact-ai-content-source-registry');
   const adaptedIcon=await adaptedIconProvenance(root,data,content.value);
+  // The old registry describes different image bytes at the same three paths.
+  // Never inherit its image lineage on a path match alone.
+  const vectorBranding=new Set();
+  if(data.materialReview?.branding?.decision?.path===LIGHTHOUSE_DECISION.path){
+    const review=await readOriginalBrandingChoice({bytes:file=>readFile(path.join(root,file))},data.materialReview.branding.decision);
+    const files=review.branding.files.map(({path})=>{
+      const bytes=data.assets.get(path);
+      check(bytes,'missing lighthouse image '+path);
+      return {path,bytes:bytes.length,sha256:sha(bytes)};
+    });
+    validateOriginalBrandingReview(data.materialReview,files,channel);
+    for(const row of files)vectorBranding.add(row.path);
+  }
   const ai={schemaVersion:1,questions:{},words:{},ears:{},exams:{},assets:{}},derivations=[],unresolved=[];
   const originalAssets=new Map(data.assets),selected=new Map(),audioByPath=new Map(audio.value.rows.map(row=>[row.path,row]));
   for(const [name,bytes]of originalAssets){
+    if(vectorBranding.has(name))continue;
     const originalSha256=sha(bytes),knownAudio=audioByPath.get(name),knownImage=adaptedIcon?.path===name?adaptedIcon:data.themeReview?.images.get(name)??content.value.images.find(row=>row.path===name);
     let metadata,mime;
     if(knownAudio){check(knownAudio.sha256===originalSha256&&knownAudio.bytes===bytes.length,'audio source mismatch '+name);metadata=localAigc(originalSha256);mime=name.endsWith('.wav')?'audio/wav':'audio/mpeg';}

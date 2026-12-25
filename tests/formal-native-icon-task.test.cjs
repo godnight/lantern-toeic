@@ -22,6 +22,9 @@ const originalPin={bytes:982477,sha256:'528eed2bd731ef3bea9d33b56f6444a0273ce5b4
 const scaledPin={bytes:260759,sha256:'53d6bb5f6ec6ab0f36e6f070f44e3cb927231315cec49c4722f522f675daa31e'};
 const startupSha='b4a4b686612841343de74a8606497b1dc157a2c812d0133d523303b0bd082ce7';
 const sdkInput=process.env.LANTERN_SDK_SCALED_ICON;
+const lighthouseInput=process.env.LANTERN_SDK_SCALED_LIGHTHOUSE;
+const lighthouseSha='d4e88e32681dbcc6e3b2d900002c37aeb7b385e99dcb17132ba4f64c9db736b3';
+const login='resources/rawfile/web/icons/login-approved.png';
 const report={scope:'isolated task functions; not actual Hvigor execution',temporary,sdkSample:sdkInput?'provided':'NOT_RUN: LANTERN_SDK_SCALED_ICON absent',cases:[]};
 let original,source,startup,scaled,sdkIndex;
 function write(root,relative,bytes){const target=path.join(root,relative);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,bytes);}
@@ -35,6 +38,18 @@ function fixture(name,{target=source,index=sdkIndex??Buffer.from('synthetic reso
 }
 function snapshot(root){return Object.fromEntries([manifestPath,'AppScope/'+icon,'AppScope/'+startupPath,compiled+icon,compiled+startupPath,compiled+'resources.index'].map(relative=>[relative,sha(fs.readFileSync(path.join(root,relative)))]));}
 function unchangedReject(root,pattern){const before=snapshot(root);assert.throws(()=>restoreApprovedFormalIcon(root),pattern);assert.deepEqual(snapshot(root),before);}
+async function lighthouseFixture(target,index){
+ const {lighthouseBrandingReview}=await import('../scripts/original-branding-choice.mjs');
+ const materialReview=lighthouseBrandingReview(),decision=materialReview.branding.decision;
+ const png=fs.readFileSync(path.join(repo,'art/branding/lighthouse-20261222/icon.png'));
+ assert.equal(sha(png),lighthouseSha);assert.equal(png.length,234488);
+ assert.equal(sha(fs.readFileSync(path.join(repo,decision.path))),decision.sha256);
+ const root=fixture('lighthouse',{target:target??png,index});
+ const value={channel:'public-release',materialReview,aiMetadata:{derivations:[],unresolved:[]}};
+ write(root,manifestPath,JSON.stringify(value));
+ for(const relative of ['AppScope/'+icon,'AppScope/'+startupPath,compiled+startupPath,'entry/src/main/'+login])write(root,relative,png);
+ return {root,value,png};
+}
 before(async()=>{
  const {labelAiMedia}=await import(pathToFileURL(path.join(repo,'scripts/aigc-media-metadata.mjs')).href);
  original=fs.readFileSync(path.join(repo,'art/branding/formal-20261210/app-icon-approved-1024-flat.png'));
@@ -50,6 +65,52 @@ before(async()=>{
  }
 });
 after(()=>{const output=path.join(temporary,'report.json');fs.writeFileSync(output,JSON.stringify(report,null,2));console.info('FORMAL_NATIVE_ICON_TASK_REPORT '+output);});
+
+test('public lighthouse registers without inherited image labels and keeps exact 1024 desktop, startup and login',async()=>{
+ const {root,png}=await lighthouseFixture();
+ const before=snapshot(root);let task;
+ assert.equal(registerFormalIconTask({afterNodeEvaluate:cb=>cb({registerTask:t=>{task=t;}})},root),true);
+ assert.equal(task.name,TASK_NAME);assert.deepEqual(task.dependencies,['default@CompileResource']);
+ assert.deepEqual(task.postDependencies,['default@ProcessCompiledResources','default@PackageHap']);
+ const result=restoreApprovedFormalIcon(root);
+ assert.equal(result.status,'ALREADY_EXACT');assert.equal(result.sha256,lighthouseSha);
+ assert.equal(result.startupSha256,lighthouseSha);assert.deepEqual(snapshot(root),before);
+ assert.deepEqual(fs.readFileSync(path.join(root,'entry/src/main/'+login)),png);
+ report.cases.push({name:'lighthouse-approved',status:'PASS',result});
+});
+
+test('lighthouse rejects mismatched branding slots, channel, decision and inherited AI records',async()=>{
+ const {root,value,png}=await lighthouseFixture();
+ for(const change of [
+  m=>m.channel='theme-device-qa',m=>m.materialReview.branding.decision.sha256='0'.repeat(64),
+  m=>m.materialReview.branding.rightsVerified=true,m=>m.materialReview.branding.files.reverse(),
+  m=>m.materialReview.branding.files[1].bytes++,m=>m.materialReview.branding.files.splice(2),
+  ...[icon,startupPath,login].flatMap(path=>['derivations','unresolved'].map(field=>m=>m.aiMetadata[field].push({path})))
+ ]){
+  const next=structuredClone(value);change(next);write(root,manifestPath,JSON.stringify(next));
+  unchangedReject(root,/Formal icon:/);
+ }
+ write(root,manifestPath,JSON.stringify(value));
+ for(const file of ['AppScope/'+icon,compiled+icon,'AppScope/'+startupPath,compiled+startupPath,'entry/src/main/'+login]){
+  write(root,file,source);unchangedReject(root,/Formal icon:/);write(root,file,png);
+ }
+ report.cases.push({name:'lighthouse-negative',status:'PASS'});
+});
+
+test('SDK lighthouse sample restores only the known desktop transformation and leaves the index intact',
+ {skip:lighthouseInput?false:'Set LANTERN_SDK_SCALED_LIGHTHOUSE to an isolated restool output'},async()=>{
+ const target=fs.readFileSync(lighthouseInput);
+ const index=fs.readFileSync(path.resolve(path.dirname(lighthouseInput),'../../..','resources.index'));
+ assert.equal(target.readUInt32BE(16),512);assert.equal(target.readUInt32BE(20),512);
+ const {root,png}=await lighthouseFixture(target,index),before=snapshot(root);
+ const first=restoreApprovedFormalIcon(root),second=restoreApprovedFormalIcon(root);
+ assert.equal(first.status,'RESTORED');assert.equal(second.status,'ALREADY_EXACT');
+ assert.equal(first.indexSha256,sha(index));assert.equal(first.startupSha256,lighthouseSha);
+ assert.deepEqual(fs.readFileSync(path.join(root,compiled+icon)),png);
+ assert.deepEqual(snapshot(root),{...before,[compiled+icon]:lighthouseSha});
+ assert.deepEqual(fs.readFileSync(lighthouseInput),target);
+ report.cases.push({name:'sdk-lighthouse',scaledSha256:sha(target),status:'PASS',first,second});
+});
 
 test('exact reviewed PNG is independently labeled as 1024 RGB with one AIGC iTXt and accepted',()=>{
  assert.equal(source.subarray(0,8).toString('hex'),'89504e470d0a1a0a');

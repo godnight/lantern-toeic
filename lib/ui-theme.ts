@@ -1,3 +1,5 @@
+import {GAME_THEME_META} from './private-theme-copy';
+export {PRIVATE_BRAND,PRIVATE_THEME_CREDIT} from './private-theme-copy';
 import type {Theme} from '@/lib/study-model';
 import {syncAppliedNativeTheme} from './native-theme';
 
@@ -25,8 +27,8 @@ export type UiThemeDefinition = Readonly<{
 export const UI_THEME_META = {
   paper: {name: '日间', description: '奶油 · 嫩绿 · 柔桃', game: false, colorScheme: 'light'},
   crystal: {name: '夜间', description: '炭灰 · 薄荷 · 无游戏元素', game: false, colorScheme: 'dark'},
-  hollow: {name: '空洞骑士', description: '蓝湖 · 雨城 · 小骑士', game: true, colorScheme: 'dark'},
-  silk: {name: '丝之歌', description: '斜针 · 丝环 · 钟线', game: true, colorScheme: 'dark'},
+  hollow: GAME_THEME_META.hollow,
+  silk: GAME_THEME_META.silk,
   'whale-bay': {name: '咕噜海湾', description: '奶油白 · 海盐蓝 · 晨间小窝', game: false, colorScheme: 'light'},
   'whale-moon': {name: '澜音星海', description: '深海蓝 · 月白 · 夜间阅读角', game: false, colorScheme: 'dark'},
 } as const satisfies Record<Theme, UiThemeDefinition>;

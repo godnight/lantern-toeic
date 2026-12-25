@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {auditProjection, collectPackAdmission, createSourceReader} from './public-materials-preflight.mjs';
 import {readPublicVocabularyInputs} from './public-vocabulary-inputs.mjs';
 import {auditPublishedProjection} from './formal-publication.mjs';
-import {readOriginalBrandingChoice,isSelectedOriginalBranding,validateOriginalBrandingReview,selectedNativeBrandingSource} from './original-branding-choice.mjs';
+import {readOriginalBrandingChoice,isSelectedOriginalBranding,validateOriginalBrandingReview,selectedNativeBrandingSource,selectedLoginBrandingSource} from './original-branding-choice.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const web = 'resources/rawfile/web/';
@@ -239,7 +239,7 @@ export async function selectPublicInputs({root, selection, approvals = [], quali
     fields(image, ['role', 'sha256']);
     requireInput(image.role === 'login-brand', 'no admitted image mapping for this role');
     const path = 'icons/login-approved.png';
-    record(web + path, 'image', await io.bytes('public/' + path), image.sha256);
+    record(web + path, 'image', await io.bytes(selectedLoginBrandingSource(materialReview)), image.sha256);
     images.push({...image, path});
   }
   const wordClips = selection.clips.filter(clip => !photoIds.has(clip.questionId));

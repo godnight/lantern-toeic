@@ -69,6 +69,27 @@ FORMAL_ICON_BRANDING_REVIEW['branding']['files'][0] = {
     'sha256': '528eed2bd731ef3bea9d33b56f6444a0273ce5b46251741c7508fd0e62957aad',
 }
 
+# The vector composition is a separate source. Its three slots must contain
+# the exact raster export and cannot inherit the earlier generation records.
+LIGHTHOUSE_BRANDING_REVIEW = {
+    'content': {'status': 'approved-evidence-matched'},
+    'branding': {
+        'status': 'user-selected-lighthouse',
+        'rightsEvidence': 'unavailable',
+        'rightsVerified': False,
+        'decision': {
+            'path': 'art/branding/lighthouse-20261222/user-choice.json',
+            'sha256': '74c5ae8cb0b50719198691930a8f558b820f83401a3e50b7c499482611950285',
+        },
+        'files': [
+            {'path': row['path'], 'bytes': 234488,
+             'sha256': 'd4e88e32681dbcc6e3b2d900002c37aeb7b385e99dcb17132ba4f64c9db736b3'}
+            for row in ORIGINAL_BRANDING_REVIEW['branding']['files']
+        ],
+    },
+    'allMaterialsRightsVerified': False,
+}
+
 
 def material_review(manifest, expected):
     if 'materialReview' not in manifest:
@@ -78,8 +99,17 @@ def material_review(manifest, expected):
     if (manifest['channel'] != 'public-release' or
             json.dumps(review, sort_keys=True, separators=(',', ':')) not in {
                 json.dumps(accepted, sort_keys=True, separators=(',', ':'))
-                for accepted in (ORIGINAL_BRANDING_REVIEW, FORMAL_ICON_BRANDING_REVIEW)}):
+                for accepted in (ORIGINAL_BRANDING_REVIEW, FORMAL_ICON_BRANDING_REVIEW, LIGHTHOUSE_BRANDING_REVIEW)}):
         raise ValueError('unsupported materialReview')
+    if review == LIGHTHOUSE_BRANDING_REVIEW:
+        files = review['branding']['files']
+        names = [row['path'] for row in files]
+        if any(expected.get(row['path']) != row for row in files):
+            raise ValueError('materialReview lighthouse files must be exact')
+        if any(isinstance(item, dict) and item.get('path') in names
+               for field in ('derivations', 'unresolved') for item in manifest.get('aiMetadata', {}).get(field, [])):
+            raise ValueError('unexpected lighthouse image metadata')
+        return review
     for row in review['branding']['files']:
         if expected.get(row['path']) != row:
             matches = [d for d in manifest.get('aiMetadata', {}).get('derivations', [])
@@ -125,7 +155,7 @@ def read_manifest(path, pin, allow_test):
         raise ValueError('external manifest length or SHA-256 mismatch')
     manifest = json.loads(data.decode('utf-8'), object_pairs_hook=unique_object)
     if (not isinstance(manifest, dict) or not {'schemaVersion', 'channel', 'readyForRelease', 'files'}.issubset(manifest)
-            or set(manifest) - {'schemaVersion', 'channel', 'readyForRelease', 'files', 'materialReview', 'aiMetadata'}
+            or set(manifest) - {'schemaVersion', 'channel', 'readyForRelease', 'files', 'materialReview', 'aiMetadata', 'themePolicy'}
             or type(manifest['schemaVersion']) is not int or manifest['schemaVersion'] != 1
             or manifest['readyForRelease'] is not False):
         raise ValueError('unsupported staging manifest')
@@ -149,6 +179,14 @@ def read_manifest(path, pin, allow_test):
         expected[name] = row
     if not REQUIRED.issubset(expected):
         raise ValueError('staging manifest lacks web entry or native icons')
+    if 'themePolicy' in manifest:
+        if channel != 'public-release' or manifest['themePolicy'] != 'whale-themes-only':
+            raise ValueError('unsupported theme policy or channel')
+        roots = ('resources/rawfile/web/images/', 'resources/rawfile/web/design-r1/', 'resources/rawfile/web/phase2-theme/')
+        scenes = sorted(name for name in expected if name.casefold().startswith(roots))
+        if (len(scenes) != 26 or hashlib.sha256('\n'.join(scenes).encode('utf-8')).hexdigest() !=
+                '12ea4fbfe2f6f2feeeaf34277c5bc7a8610d73597ac8c91b8f821f0593614daa'):
+            raise ValueError('unexpected public theme scene inventory')
     derivatives = {}
     if 'aiMetadata' in manifest:
         receipt = manifest['aiMetadata']

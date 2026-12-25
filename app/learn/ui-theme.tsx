@@ -4,7 +4,8 @@ import {useState} from 'react';
 import type {CSSProperties} from 'react';
 import {Check} from 'lucide-react';
 import type {Theme} from '@/lib/study-model';
-import {UI_THEME_ORDER} from '@/lib/ui-theme';
+import {UI_THEME_ORDER,UI_THEME_META,PRIVATE_BRAND} from '@/lib/ui-theme';
+import {displayThemeFor,isThemeOffered} from '@/lib/theme-display';
 import {ASSETS,sceneAsset,foregroundSceneAsset} from './theme-art';
 import {INCLUDE_THEME_ART,PUBLIC_COURSE_EDITION} from '@/lib/public-course-edition';
 
@@ -18,8 +19,8 @@ export function ThemeBrandMark({size=40,className=''}:ThemeBrandMarkProps){
   if(!INCLUDE_THEME_ART)return PUBLIC_COURSE_EDITION?.hasLoginBrand?
     <img className={className} src="/icons/login-approved.png" width={size} height={size} alt=""/>:null;
   return <img className={`phase2-brand-mark ${className}`.trim()}
-    src="/phase2-theme/knight-icon-96.png"
-    srcSet="/phase2-theme/knight-icon-48.png 48w, /phase2-theme/knight-icon-64.png 64w, /phase2-theme/knight-icon-96.png 96w, /phase2-theme/knight-icon-256.png 256w"
+    src={PRIVATE_BRAND.src}
+    srcSet={PRIVATE_BRAND.srcSet}
     sizes={`${size}px`} width={size} height={size} alt="" aria-hidden="true" decoding="async"/>;
 }
 
@@ -29,8 +30,9 @@ export type ThemeSceneProps={theme:Theme;scene?:ThemeSceneKind|LegacySceneKind;c
 const LEGACY_SCENE:Record<LegacySceneKind,ThemeSceneKind>={home:'todayHero','blue-lake':'todayRest',dirtmouth:'wordComplete',ambient:'practiceOverview',resources:'resourceLibrary',calm:'reviewOverview'};
 const PAGE_SCENE:Readonly<Record<string,ThemeSceneKind>>={today:'todayHero',vocabulary:'vocabularyOverview',review:'reviewOverview',progress:'progressOverview',train:'practiceOverview',resources:'resourceLibrary',profile:'resourceLibrary',themes:'resourceLibrary',about:'resourceLibrary',settings:'resourceLibrary'};
 /** Backgrounds retain the existing page-purpose map independently of foreground art. */
-export function workspaceSceneBackdrop(theme:Theme,nav:string,discoveryFeedActive=false):{id:string;background:string;mobileBackground:string}|null{
+export function workspaceSceneBackdrop(preference:Theme,nav:string,discoveryFeedActive=false):{id:string;background:string;mobileBackground:string}|null{
   if(!sceneArtEnabled||nav==='resources'&&discoveryFeedActive)return null;
+  const theme=displayThemeFor(preference);
   const slot=PAGE_SCENE[nav]??(theme==='whale-bay'||theme==='whale-moon'?'resourceLibrary':null);
   if(!slot)return null;
   const asset=sceneAsset(theme,slot);if(!asset)return null;
@@ -40,7 +42,8 @@ export function workspaceSceneBackdrop(theme:Theme,nav:string,discoveryFeedActiv
 }
 
 /** The page decides which slot exists; every theme keeps the same image frame. */
-export function ThemeScene({theme,scene='todayHero',caption,className='',loading}:ThemeSceneProps){
+export function ThemeScene({theme:preference,scene='todayHero',caption,className='',loading}:ThemeSceneProps){
+  const theme=displayThemeFor(preference);
   const slot=scene in LEGACY_SCENE?LEGACY_SCENE[scene as LegacySceneKind]:scene as ThemeSceneKind;
   const asset=sceneArtEnabled?foregroundSceneAsset(theme,slot):null;
   // A new asset selection starts a fresh load, even when returning to a prior
@@ -66,22 +69,22 @@ export function ThemeScene({theme,scene='todayHero',caption,className='',loading
 export function ThemeMotif(_props:ThemeMotifProps){return null;}
 
 export type ThemeChooserProps={theme:Theme;onChange:(theme:Theme)=>void;disabled?:boolean};
-const NAMES:Record<Theme,string>={paper:'日间',crystal:'夜间',hollow:'空洞骑士',silk:'丝之歌','whale-bay':'咕噜海湾','whale-moon':'澜音星海'};
 
 /** One real theme change action; the parent remains the only persisted-state writer. */
 export function ThemeChooser({theme,onChange,disabled=false}:ThemeChooserProps){
+  const displayTheme=displayThemeFor(theme);
   return <div className="ui-theme-chooser v041-theme-chooser" role="group" aria-label="界面主题">
-    {UI_THEME_ORDER.map(candidate=>{
-      const selected=theme===candidate;
+    {UI_THEME_ORDER.filter(isThemeOffered).map(candidate=>{
+      const selected=displayTheme===candidate;
       const art=!sceneArtEnabled?null:candidate==='hollow'?ASSETS['hollow-home']:candidate==='silk'?ASSETS['silk-home']:candidate==='whale-bay'||candidate==='whale-moon'?ASSETS[candidate+'-home']:null;
       return <button key={candidate} type="button" className="ui-theme-card v041-theme-option"
         data-theme-choice={candidate} aria-pressed={selected} disabled={disabled}
-        aria-label={`${NAMES[candidate]}${selected?'，正在使用':''}`}
+        aria-label={`${UI_THEME_META[candidate].name}${selected?'，正在使用':''}`}
         onClick={()=>{if(!selected)onChange(candidate);}}>
         <span className={`v041-theme-thumb v041-theme-thumb--${candidate}`} aria-hidden="true">
           {art&&<img src={art.path??`/design-r1/${art.id}.webp`} style={{objectPosition:art.position}} width={1672} height={941} alt="" loading="lazy" decoding="async" onError={event=>{event.currentTarget.style.visibility='hidden';}}/>}
         </span>
-        <span className="v041-theme-option-name"><strong>{NAMES[candidate]}</strong><span className="v041-theme-check" aria-hidden="true">{selected&&<Check size={18}/>}</span></span>
+        <span className="v041-theme-option-name"><strong>{UI_THEME_META[candidate].name}</strong><span className="v041-theme-check" aria-hidden="true">{selected&&<Check size={18}/>}</span></span>
       </button>;
     })}
   </div>;
